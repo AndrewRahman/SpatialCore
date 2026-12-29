@@ -240,9 +240,11 @@ rotateAll.onDragEnded = [this] {
     for (int i = 0; i < numObjects; ++i)
         azimuthParam(i)->endChangeGesture();
 };
+rotateAll.addListener(this);      // editor constructor
+rotateAll.removeListener(this);   // editor destructor
 ```
 
-Always rotate from the captured azimuths, as above. Adding each small step to the current value lets a parameter with a coarse step round every time, and the objects drift apart. Call `setRotation(0)` after loading a preset, because the knob shows only what the user has turned.
+Always rotate from the captured azimuths, as above. Adding each small step to the current value lets a parameter with a coarse step round every time, and the objects drift apart. Call `setRotation(0)` after loading a preset, because the knob shows only what the user has turned. A call while the user is turning the knob is ignored.
 
 **Show object levels on the map (`ObjectLevelMeter`, SpatialCore#7).** The processor owns the meter, the audio thread feeds it, and the map draws a ring around each object that grows with its level. An object at or below -60 dBFS gets no ring:
 

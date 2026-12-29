@@ -14,6 +14,7 @@ namespace spatialcore
 // onDragStarted / onDragEnded around it for gesture wrapping. It owns no object position; the
 // consumer applies the angle to its own parameters:
 //
+//   control.addListener (this);   // and control.removeListener (this) before `this` goes away
 //   control.onDragStarted = [this] { for each object i: beginChangeGesture; gesture.capture (i, azimuth of i); };
 //   void sceneRotationChanged (float deg) override { for each object i: set azimuth to gesture.getAzimuth (i, deg); }
 //   control.onDragEnded   = [this] { for each object i: endChangeGesture; };
@@ -35,7 +36,8 @@ public:
 
         /** The scene is now `rotationDeg` away from where it was at the last onDragStarted, in
             [-180, 180]; positive is to the left, as azimuth. Always between onDragStarted and
-            onDragEnded, however the knob was moved (drag, wheel, keyboard, typed value). */
+            onDragEnded, however the knob was moved (drag, double-click, keyboard, typed
+            value). The mouse wheel is off, as on ObjectPanel's knobs. */
         virtual void sceneRotationChanged (float rotationDeg) = 0;
     };
 
@@ -51,7 +53,9 @@ public:
     std::function<void()> onDragStarted;
     std::function<void()> onDragEnded;
 
-    /** Set what the knob shows, in [-180, 180]. Moves no object and calls nobody. */
+    /** Set what the knob shows, in [-180, 180]. Moves no object and calls nobody. Ignored while the
+        user is turning the knob (between onDragStarted and onDragEnded), because the angles being
+        reported are measured from where that gesture started, and ignored when not finite. */
     void setRotation (float rotationDeg);
     float getRotation() const { return (float) knob.getValue(); }
 

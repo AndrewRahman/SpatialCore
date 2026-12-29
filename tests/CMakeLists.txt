@@ -17,6 +17,7 @@ add_executable(SpatialCoreTests
     Trajectory/TrajectoryTests.cpp
     Trajectory/DopplerTests.cpp
     Core/SpatialMathTests.cpp
+    Core/SceneRotationTests.cpp
     Core/CountsTests.cpp
     Core/UmbrellaTests.cpp
     Core/IssueReferenceTests.cpp

@@ -1,5 +1,7 @@
 #include <SpatialCore/UI/RotateAllControl.h>
 #include <SpatialCore/Core/SceneRotation.h>
+#include "../Core/FloatSemanticsGuard.h"
+#include <cmath>
 
 namespace spatialcore
 {
@@ -48,6 +50,9 @@ void RotateAllControl::resized()
 
 void RotateAllControl::setRotation (float rotationDeg)
 {
+    if (gestureDepth > 0 || ! std::isfinite (rotationDeg))
+        return;
+
     knob.setValue (rotationDeg, juce::dontSendNotification);
     lastValue = knob.getValue();
 }
