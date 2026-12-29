@@ -2,6 +2,7 @@
 #include <catch2/catch_approx.hpp>
 #include <SpatialCore/Trajectory/DopplerVelocity.h>
 #include <cmath>
+#include <limits>
 
 using namespace spatialcore;
 
@@ -157,4 +158,43 @@ TEST_CASE ("DopplerVelocity: static position yields zero semitones (08-02 smoke 
     dv.update (0, 0.0f, 0.0f, 0.5f, 1.0f, 1.0f / 60.0f);
     dv.smooth (0);
     REQUIRE (dv.getSmoothedSemitones (0) == 0.0f);
+}
+
+TEST_CASE ("DopplerVelocity: a non-finite position does not stick in the velocity", "[doppler][edge]")
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+
+    struct Bad { const char* name; float az, el, dist; };
+    for (const Bad& bad : { Bad { "NaN azimuth while the distance moves", nan, 0.0f, 0.6f },
+                            Bad { "NaN elevation while the distance moves", 0.3f, nan, 0.6f },
+                            Bad { "infinite distance on a static object", 0.3f, 0.0f, inf },
+                            Bad { "infinite distance to the side", 1.5f, 0.0f, -inf } })
+    {
+        INFO (bad.name);
+        DopplerVelocity dv;
+        dv.reset (0, 0.3f, 0.0f, 0.5f);
+
+        for (int b = 0; b < 3; ++b)
+        {
+            dv.update (0, bad.az, bad.el, bad.dist, 1.0f, kBlockDur);
+            dv.smooth (0);
+            CHECK (dv.getRawSemitones (0) == 0.0f);   // it was at rest: no pitch comes from bad input
+        }
+
+        // Good positions again, at rest: no shift is left behind.
+        for (int b = 0; b < 30; ++b)
+        {
+            dv.update (0, 0.3f, 0.0f, 0.5f, 1.0f, kBlockDur);
+            dv.smooth (0);
+        }
+        CHECK (dv.getRawSemitones (0) == 0.0f);
+        CHECK (dv.getSmoothedSemitones (0) == 0.0f);
+
+        // And motion is heard again.
+        for (int b = 1; b <= 10; ++b)
+            dv.update (0, 0.3f, 0.0f, 0.5f + 0.01f * (float) b, 1.0f, kBlockDur);
+        CHECK (dv.getRawSemitones (0) < -0.1f);
+        CHECK (dv.getRawSemitones (0) > -12.0f);
+    }
 }

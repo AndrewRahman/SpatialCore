@@ -11,7 +11,11 @@
 #include <SpatialCore/Core/Types.h>
 #include <SpatialCore/Core/SourcePosition.h>
 #include <SpatialCore/Core/BinauralGains.h>
+#include <SpatialCore/Core/DistanceCurves.h>
 #include <SpatialCore/Core/SpatialMath.h>
+#include <SpatialCore/Core/AirAbsorption.h>
+#include <SpatialCore/Core/SceneRotation.h>
+#include <SpatialCore/Core/ObjectLevelMeter.h>
 #include <SpatialCore/Core/SimpleBinauralCues.h>
 
 // Algorithms
@@ -50,6 +54,7 @@
 // Trajectory
 #include <SpatialCore/Trajectory/TrajectoryEngine.h>
 #include <SpatialCore/Trajectory/DopplerVelocity.h>
+#include <SpatialCore/Trajectory/DopplerResampler.h>
 
 // Engine (the consumer-facing render facade)
 #include <SpatialCore/Engine/RenderEngine.h>

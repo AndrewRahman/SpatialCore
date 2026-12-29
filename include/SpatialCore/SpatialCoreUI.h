@@ -9,9 +9,11 @@
 #include <SpatialCore/UI/IOSectionComponent.h>
 #include <SpatialCore/UI/IndicatorToggle.h>
 #include <SpatialCore/UI/OSCSectionComponent.h>
+#include <SpatialCore/UI/ObjectPalette.h>
 #include <SpatialCore/UI/ObjectPanel.h>
 #include <SpatialCore/UI/PresetBrowser.h>
 #include <SpatialCore/UI/ReverseSlider.h>
+#include <SpatialCore/UI/RotateAllControl.h>
 #include <SpatialCore/UI/SMLLookAndFeel.h>
 #include <SpatialCore/UI/SpatialMapComponent.h>
 #include <SpatialCore/UI/StyledButton.h>

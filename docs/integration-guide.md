@@ -168,6 +168,7 @@ ctx.engineComputesGains    = true;   // gains for every path, from the object po
 ctx.engineDerivesDispatch  = true;   // format, binaural/stereo/Ambisonics flags and order, from the engine's own layout
 ctx.engineSelectsHRTF      = true;   // the engine picks Simple or HRTF itself, and blends them during a switch
 ctx.engineFadesFormatSwitch = true;  // a format switch fades out and in instead of clicking
+ctx.engineComputesDistance = true;   // distance gain from the object's distance and its chosen curve
 ```
 
 Then, outside the audio thread, call `engine.setHRTFProfile (n)` to change the HRTF profile and `engine.setAlgorithmIndex (kAlgorithmIndex...)` to change the speaker algorithm. On the audio thread, read `engine.getBlockLayout()` after `renderBlock()` to choose the output channel map. What each one buys you:
@@ -176,13 +177,83 @@ Then, outside the audio thread, call `engine.setHRTFProfile (n)` to change the H
 - `engineDerivesDispatch`: the dispatch fields and the layout come from one snapshot per block, so a format switch landing mid-block cannot tear them apart (SC-16).
 - `engineSelectsHRTF` with `setHRTFProfile`: a profile switch, including Simple to HRTF and back, is click-free (D-15).
 - `engineFadesFormatSwitch`: an output-format switch is click-free (SC-20).
+- `engineComputesDistance`: you do not compute or supply `distGainPerSample`, and each object can use its own distance curve (see "Distance curves" below).
 - `getBlockLayout()`: the channel map you choose is the one of the layout the block really rendered, so it stays paired with the samples (SC-17).
+
+**Optional: air absorption.** `ctx.engineAppliesAirAbsorption = true` (SpatialCore#5) makes each object lose high frequencies as it moves away. It changes the sound rather than the wiring, so it belongs behind a user control, not in the set above.
+
+- It reads `objects[t].distance`, the library's normalised 0..1 distance (not metres), and works on every output format. It does not change the distance gain: that still comes from `engineComputesDistance`, or from your own `distGainPerSample`.
+- The low-pass sits at 16.5 kHz at distance 0.25, 9.2 kHz at 0.5, 3.5 kHz at 0.75 and 901 Hz at 1, and stops at 500 Hz. This is OpenSpatialDelay's curve and filter. The one difference is that distance 0 is exactly transparent here, with a gentler rolloff up to a distance of about 0.27, where OpenSpatialDelay keeps a 20 kHz low-pass.
+- The engine filters a copy: your mono buffers are only read. Do not also filter them yourself, or the loss is applied twice.
+- Moving an object, and switching the flag on or off between blocks, glides without a click. After the flag goes off the filters open over about 0.25 s, and then the stage stops.
+- If the host sends a block longer than the size you gave `prepare()`, the engine renders it in pieces while the stage runs. On every path except direct HRTF, that block's gain and position ramps then finish within the first piece instead of spanning the whole block (the `engineComputesDistance` ramp still spans the whole block on Ambisonics and discrete surround). A renderer crossfade keeps its normal length.
+- A plugin that never sets it renders byte for byte as before.
 
 **Choose one mode for gains.** Either (A) the engine computes them (`engineComputesGains = true`, recommended), or (B) you supply them yourself on every block, for every active object, in the array of the path you render: `objChannelGains` for discrete surround, `objGains` for the Simple binaural path, and `objGainL`, `objGainR` and `stereoMode` for the stereo variants. Every flag above defaults to `false`, so a plugin that sets none of them renders exactly as it did before.
 
 **If you choose (B),** a block on which every active object's gains on the rendered path are exactly zero is counted by `engine.getUnsuppliedGainsBlockCount()`, and the first one asserts in a Debug build. In Release it is only counted and plays what you supplied, which is silence: the engine never fills gains in for you. The direct-binaural HRTF path, the Ambisonics formats and a block with no active object are never counted. Assert in your plugin's own tests that the count is 0 after you render your real configurations; that is how the mistake behind SpatialCore#14 (gains neither computed nor supplied, so silence) gets caught.
 
-The worked example of this whole set is `examples/harness/src/HarnessPlugin.cpp`, with a short comment on why each call is there. `examples/harness/` builds in CI in a manual run (CI has only a `workflow_dispatch` trigger since PR #46, 2026-10-25), from a real submodule of the GitHub remote.
+The worked example of this whole set is `examples/harness/src/HarnessPlugin.cpp`, with a short comment on why each call is there. It sets the five flags above and also `engineAppliesAirAbsorption`, to exercise it. `examples/harness/` builds in CI in a manual run (CI has only a `workflow_dispatch` trigger since PR #46, 2026-10-25), from a real submodule of the GitHub remote.
+
+### Distance and metres
+
+Distance is always the normalised value 0..1: 0 at the listener, 1 at the edge of the map (SpatialCore#16). For doppler and for the map's ring labels, 1.0 means 10 m, so the rings read 2.5 m, 5 m, 7.5 m and 10 m. Convert with `spatialcore::distanceToMetres (distance)` wherever you show metres, and keep your parameter 0..1. The attenuation curves and air absorption are functions of the 0..1 value, not of metres, so they do not follow the physical laws for a 10 m path.
+
+### Distance curves
+
+With `ctx.engineComputesDistance = true` the engine turns each object's distance into its gain (DIST-01, SpatialCore#4). Pick the curve per object, on any block:
+
+```cpp
+sources.distanceCurve[t] = spatialcore::DistanceCurve::Exponential;   // default: Inverse
+```
+
+`r = max (0.1, 4 * distance + 0.25)`, where `distance` is `ObjectState::distance` (0 at the listener, 1 at the edge of the map). Every curve is 0 dB at distance 0.1875.
+
+| `DistanceCurve` | Saved value | Gain | Distance 0 | 0.5 | 1 |
+|---|---|---|---|---|---|
+| `Inverse` (default) | 0 | `1 / r` | +12.0 dB | -7.0 dB | -12.6 dB |
+| `InverseSquare` | 1 | `min (4, 1 / r^2)` | +12.0 dB | -14.1 dB | -25.1 dB |
+| `Linear` | 2 | `max (0, (4.25 - r) / 3.25)` | +1.8 dB | -4.2 dB | silent |
+| `Exponential` | 3 | `2^(1 - r)` | +4.5 dB | -7.5 dB | -19.6 dB |
+
+- `Inverse` is `distanceAttenuation()`, the law the library has always used, bit for bit.
+- While the flag stays on, the gain ramps linearly across the block from the previous block's value, so a moving object or a curve switch does not click.
+- Set the flag once and do not toggle it during playback. On the HRTF, Ambisonics and discrete-surround paths the first block with the flag starts at the curve's own gain, so the level can step within one sample if the gain you were supplying differs from it. (Simple binaural and the stereo variants ramp from the last gains they rendered, also after `prepare()`.)
+- Set it together with `engineComputesGains`. On the Simple binaural and stereo-variant paths the gain arrays carry the distance, so arrays you supply yourself are used as they are and the curve has no effect there. One exception: `engineSelectsHRTF` on its own already makes the engine fill `objGains`, so on a binaural block the curve does apply.
+- `distGainPerSample` is ignored while the flag is on and may stay null. With the flag off (the default) nothing changes and `distanceCurve` is not read.
+- The saved values are never renumbered, so you can store them in your sessions. A value outside the enum renders as `Inverse`.
+- To draw a curve or show a level, call `distanceCurveGain (curve, distance)`. It is pure and never returns a non-finite gain (NaN or infinity gives 0).
+
+### Doppler
+
+`DopplerVelocity` turns an object's motion into semitones, and `DopplerResampler` applies them to its audio (SpatialCore#17). Both run in your plugin, on the audio thread, before `renderBlock`: the engine renders the buffers you hand it and has no doppler of its own.
+
+```cpp
+spatialcore::DopplerVelocity  velocity;
+spatialcore::DopplerResampler resampler;
+
+// prepareToPlay
+resampler.prepare (sampleRate, maxBlock);
+for (int obj = 0; obj < numObjects; ++obj)
+    velocity.reset (obj, azRad[obj], elRad[obj], distance[obj]);   // each object's current position
+setLatencySamples (resampler.getLatencySamples());   // plus your own latency
+
+// processBlock, for every object, before engine.renderBlock (sources, ctx, ...)
+velocity.update (obj, azRad[obj], elRad[obj], distance[obj], dopplerAmount, (float) numSamples / (float) sampleRate);
+velocity.smooth (obj);
+resampler.process (obj, mono[obj], mono[obj], numSamples, velocity.getSmoothedSemitones (obj));
+sources.monoBuffers[obj] = mono[obj];
+```
+
+- **Start each object at its own position.** `velocity.resetAll()` puts every object at azimuth 0, elevation 0, distance 0.5, so the first `update` sees a jump from there to the real position. In a test that gave a 0.14 semitone blip and left the delay up to 71 samples off for 1.9 s. Call `velocity.reset (obj, ...)` with the current position instead, as above.
+- **It is a moving delay,** the same law as OpenSpatialDelay's doppler: the delay changes by `1 - 2^(semitones / 12)` samples per sample, and the semitones move in a straight line across each block.
+- **Latency is fixed** at 40 ms plus 12 samples (1932 samples at 48 kHz). With 0 semitones a resting object comes out as a bit-exact copy that late. Run every object through the stage, with `dopplerAmount` 0 for the ones without doppler, and delay any dry path to match. Do not switch the stage in and out while audio plays, because that moves the object by 40 ms.
+- **Movement leads the sound by about 40 ms.** After the host compensates the latency, a new position or shift is applied to audio that entered the stage 40 ms earlier, so automated movement runs about 40 ms ahead of the sound; if you need exact sync, delay the positions by `getLatencySamples()` too.
+- **The delay stays bounded.** 40 ms each way covers the sound travel time over `DopplerVelocity`'s whole range (12.5 m). The delay also glides back to the nominal latency, at most 1.8 cents off pitch, which takes up to 40 s after a long move. When a shift lasts longer than the line can follow, the stage crossfades back to the centre over 10 ms and keeps the pitch. In a 5 minute test with 512-sample blocks at 48 kHz, an orbit at 0.3 turns a second never needed that, one at 1 turn a second needed it twice, and one at 5 turns a second 32 times. These counts hold only for that block size and rate: smaller blocks re-centre more often (64-sample blocks: 4 times at 1 turn a second and 107 times at 5).
+- **Quality:** a 24-tap windowed sinc. At a 48 kHz sample rate the measured peak error against an ideal delay of a full-scale sine is -85 dB or better at six frequencies from 100 Hz to 18 kHz, and -37 dB at 20 kHz. Shifting up does not filter first, so content above Nyquist divided by the ratio aliases.
+- **Values are contained.** Shifts are clamped to 12 semitones either way, and a non-finite shift means none. Still clamp an OSC `/doppler` amount to your parameter's range before you pass it to `update`.
+- **Give `DopplerVelocity` a position that moves on every block.** A position that only changes on a 60 Hz timer looks like short bursts of speed at small block sizes. Smooth it at block rate first, as `examples/demo/DemoComponent.cpp` does.
+- **Objects that switch off:** either keep processing them, or call `resampler.reset (obj)` and `velocity.reset (obj, ...)` when they come back.
 
 ### Wiring OSC, trajectories and the map into RenderEngine
 
@@ -219,6 +290,47 @@ public:
 ```
 
 The individual headers (`<SpatialCore/UI/SpatialMapComponent.h>`, `<SpatialCore/UI/SMLLookAndFeel.h>` and the others) still work if you prefer to include only what you use.
+
+**Rotate the whole scene (`RotateAllControl`, SpatialCore#6).** The control is a knob; it holds no positions. It reports the way the map does, with a `Listener` and `onDragStarted` / `onDragEnded` around each change, and you apply the angle to your own azimuth parameters. Elevation and distance do not change. Rotate disabled objects too, and rotate the origin of an object that is on a trajectory:
+
+```cpp
+spatialcore::RotateAllControl rotateAll { smlLookAndFeel };
+spatialcore::SceneRotationGesture gesture;   // <SpatialCore/Core/SceneRotation.h>
+
+rotateAll.onDragStarted = [this] {
+    for (int i = 0; i < numObjects; ++i) {
+        azimuthParam(i)->beginChangeGesture();
+        gesture.capture(i, azimuthParam(i)->get());
+    }
+};
+void sceneRotationChanged(float rotationDeg) override {   // RotateAllControl::Listener
+    for (int i = 0; i < numObjects; ++i)
+        *azimuthParam(i) = gesture.getAzimuth(i, rotationDeg);
+}
+rotateAll.onDragEnded = [this] {
+    for (int i = 0; i < numObjects; ++i)
+        azimuthParam(i)->endChangeGesture();
+};
+rotateAll.addListener(this);      // editor constructor
+rotateAll.removeListener(this);   // editor destructor
+```
+
+Always rotate from the captured azimuths, as above. Adding each small step to the current value lets a parameter with a coarse step round every time, and the objects drift apart. Call `setRotation(0)` after loading a preset, because the knob shows only what the user has turned. A call while the user is turning the knob is ignored.
+
+**Show object levels on the map (`ObjectLevelMeter`, SpatialCore#7).** The processor owns the meter, the audio thread feeds it, and the map draws a ring around each object that grows with its level. An object at or below -60 dBFS gets no ring:
+
+```cpp
+spatialcore::ObjectLevelMeter levelMeter;             // processor member
+
+levelMeter.prepare(sampleRate);                       // prepareToPlay
+levelMeter.process(i, objectBuffer, numSamples);      // processBlock, every object, every block;
+                                                      // nullptr for an object that is off
+levelMeter.reset();                                   // releaseResources
+
+spatialMap.setLevelMeter(&processor.levelMeter);      // editor constructor
+```
+
+`process` and `setLevel` take no lock and allocate nothing. If you already measure a level, store it with `setLevel(i, rms)` instead of calling `process`. Meter the signal you want shown: the object's input shows what is playing, and the signal after distance gain shows what is heard. The map reads the meter when it paints, so repaint it on your UI timer. If a host stops calling `processBlock` without `releaseResources`, the last levels stay on screen. A map with no meter looks as it did before.
 
 **Share one `SMLLookAndFeel` across editors.** An `SMLLookAndFeel` loads its seven typefaces when it is constructed, so a look-and-feel created per editor repeats that work for every open editor window (the per-instance duplication behind `Spatial-Media-Lab/OpenSpatialDelay#131`). Create one, for example as a member of the processor or in a shared pointer, and have each editor call `setLookAndFeel` with it; clear it in the editor's destructor with `setLookAndFeel (nullptr)` before the editor goes away. The spatial map already shares its own JetBrains Mono face set between all maps, so it needs nothing from you (proved by `[ui][multi]`).
 
@@ -296,7 +408,7 @@ paths). A consumer that decodes the stream itself applies any weighting on its d
 - **VBIP is the textbook law** (Pernaux, Boussard & Jot, DAFx-98): the VBAP gains are raised to
   exponent 1/2 and renormalised to unit power, which aims the energy vector at the source. It is
   wider than VBAP between speakers. It is single-band: the paper's VBIP half (above 700 Hz) applies
-  at all frequencies, and dual-band VBAP/VBIP is tracked in AndrewRahman/SpatialCore#20.
+  at all frequencies, and dual-band VBAP/VBIP is not planned (AndrewRahman/SpatialCore#20).
 - **Below the horizon on height layouts** (no shipped layout has speakers below ear level), VBAP,
   VBIP and MDAP use the ITU-R BS.2127 (EAR) lower-hemisphere construction: a virtual speaker at -30
   degrees under each ear-level speaker plus a virtual nadir, downmixed onto the ear-level speakers
@@ -535,9 +647,14 @@ worth a line in your own release notes:
   `TrajectoryEngine::kMaxObjects` are now defined as `MAX_SOURCES` (the ceilings were unified, not kept
   independent), so a doppler and trajectory slot exists for every object slot. `MAX_SPEAKERS` is unchanged. The
   project version stays 0.5.0 under the pre-1.0 rule: SC-1 is a consumer ticket, not a SpatialCore milestone phase.
-  `SpatialMapComponent::objectColours` still has 12 colours (AndrewRahman/SpatialCore#31, SC-21), so objects 13-32 draw
-  invisibly on the map (a transparent colour) until that is fixed; `objectColours` is a fixed static array and there is no
-  way to supply a palette today.
+  All 32 objects have a colour (AndrewRahman/SpatialCore#31, SC-21): `getObjectColour (index)` in
+  `<SpatialCore/UI/ObjectPalette.h>` is what the map and `ObjectPanel` use, and the first 12 colours are unchanged. The
+  palette is fixed; there is no way to supply your own today. `ObjectPanel::setNumObjects` changes the object count at
+  runtime (clamped to 0..`MAX_SOURCES`, the selection stays in range), and `setTrajectoryControlsVisible (false)` removes
+  the DIR, TRAJECTORY and SPEED controls and gives their width to the position knobs; they are visible by default. More
+  than 12 tabs wrap into rows when one row would be too narrow, which moves the knobs down: size the panel with
+  `getTabAreaHeight (width)` plus 90 px, again after each `setNumObjects`, and then call `updateButtonColours()` so new
+  tabs get their colours.
 
 ## What to Keep vs Replace
 

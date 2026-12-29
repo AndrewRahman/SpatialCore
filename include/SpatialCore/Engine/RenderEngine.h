@@ -10,7 +10,9 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include <SpatialCore/Core/Types.h>
+#include <SpatialCore/Core/DistanceCurves.h>
 #include <SpatialCore/Core/SimpleBinauralCues.h>
+#include <SpatialCore/Core/AirAbsorption.h>
 #include <SpatialCore/Engine/TripleBufferIndex.h>
 #include <SpatialCore/Algorithms/AllAlgorithms.h>
 #include <SpatialCore/Binaural/HRTFDatabase.h>
@@ -126,6 +128,13 @@ struct RenderSources
     bool objectLive[MAX_SOURCES] = {};
 
     int numSamples = 0;
+
+    // --- Distance curves (DIST-01, SpatialCore#4) ---
+    // The attenuation curve of each object, read only when
+    // RenderBlockContext::engineComputesDistance is set. Every slot defaults to
+    // DistanceCurve::Inverse, the curve the library has always used. It may change on any
+    // block: the engine ramps to the new gain across that block.
+    DistanceCurve distanceCurve[MAX_SOURCES] = {};
 };
 
 //------------------------------------------------------------------------------
@@ -236,6 +245,47 @@ struct RenderBlockContext
     // that now waits for one IR length of samples (see docs/integration-guide.md, "Fades and
     // warm-up are timed in samples"). The flag itself is additive, not a major bump.
     bool engineSelectsHRTF = false;
+
+    // --- Distance curves (DIST-01, SpatialCore#4) ---
+    // When true, the engine computes every object's distance gain itself, from
+    // RenderSources::objects[t].distance and RenderSources::distanceCurve[t], and
+    // distGainPerSample is ignored (it may stay null). While it stays set, the gain runs
+    // linearly from the previous block's value to this block's, so a moving object or a
+    // curve switch does not click.
+    //
+    // Set it together with engineComputesGains. The simple-binaural and stereo-variant gain
+    // arrays carry the distance, so the curve takes effect there only where the engine fills
+    // them: objGains with engineComputesGains or engineSelectsHRTF, objGainL/objGainR with
+    // engineComputesGains. Arrays you supply yourself are used as they are.
+    //
+    // The first block after prepare(), or after a block without the flag:
+    //   - HRTF, Ambisonics and discrete surround: the distance gain starts at that block's
+    //     own value, with no ramp from what played before;
+    //   - simple binaural and stereo variants: the gains ramp from the last ones that path
+    //     rendered, which prepare() does not reset.
+    // So set the flag once and leave it: toggling it during playback can step the level
+    // within one sample on the first three paths, when the gain you supplied differs from
+    // the curve's.
+    //
+    // Defaults false, so every existing caller renders byte-for-byte as before; this is
+    // additive, not a major bump.
+    bool engineComputesDistance = false;
+
+    //--------------------------------------------------------------------------
+    // DIST-02, SpatialCore#5: when true, each object's mono signal passes through its own
+    // AirAbsorption filter (Core/AirAbsorption.h) before the render path, so its high
+    // frequencies roll off as objects[t].distance grows. It runs once per object, ahead of
+    // the distance gain and the tap fade, on all five paths; the consumer's buffers are only
+    // read. Distance 0 is exactly transparent. Switching the flag on or off between blocks
+    // glides, so it does not click: after it goes off the filters open over about 0.25 s and
+    // the stage then stops. A block longer than prepare()'s maxBlockSize is rendered in
+    // pieces while the stage runs, on every path (D-11). On the four paths other than direct
+    // HRTF, that block's gain and position ramps then finish within its first piece
+    // (maxBlockSize samples) instead of spanning the whole block. The engineComputesDistance ramp
+    // on HRTF, Ambisonics and discrete surround still spans the whole block. Defaults false: a
+    // consumer that never sets it renders byte for byte as before and runs no filter.
+    //--------------------------------------------------------------------------
+    bool engineAppliesAirAbsorption = false;
 };
 
 //==============================================================================
@@ -661,6 +711,15 @@ private:
                                   const LayoutState& layout,
                                   float* const* outChannels, int numOutCh);
 
+    // The 5-branch dispatch of renderBlock() (D-09). Returns true when the Woodworth path ran.
+    bool dispatchRenderPath (const RenderSources& sources, const RenderBlockContext& ctx, const LayoutState& layout,
+                              float* const* outChannels, int numOutCh);
+
+    // DIST-02, SpatialCore#5: dispatchRenderPath() behind the per-object air-absorption filters,
+    // in pieces of at most preparedMaxBlock_ samples (the size of airScratch_, D-11).
+    bool renderWithAirAbsorption (const RenderSources& sources, const RenderBlockContext& ctx, const LayoutState& layout,
+                                   float* const* outChannels, int numOutCh);
+
     void activateLayout (OutputFormat format);
 
     // INTG-02: true when this block renders a gain-reading path on gains the consumer never
@@ -819,6 +878,18 @@ private:
     void designSimpleCueBank (double sampleRate);
     void resetSimpleCueState();
 
+    // --- Air absorption (DIST-02, SpatialCore#5): one filter per object slot and the filtered
+    //     mono signals the render paths read instead of the consumer's. Sized and reset in
+    //     prepare(). airFilterRunning_: the slot was filtered in the previous block.
+    //     airSlotUnfiltered_: the stage ran, but the slot was heard unfiltered (it started while the
+    //     other filters were gliding open), so its filter must glide in if the flag returns.
+    //     airStageActive_: the previous block ran the stage (flag on, or gliding open after it). ---
+    AirAbsorption airFilters_[MAX_SOURCES];
+    std::vector<float> airScratch_;
+    bool airFilterRunning_[MAX_SOURCES] = {};
+    bool airSlotUnfiltered_[MAX_SOURCES] = {};
+    bool airStageActive_ = false;
+
     // --- Gain-interpolation carry-forward state (per render path) ---
     // THE highest-risk field in this entire engine: dropping this
     // reintroduces the exact crossfade-pop class the harness's
@@ -829,7 +900,8 @@ private:
     // pre-move code computed it identically across 3 of the 5 render paths
     // from a single `prevDistGain` the consumer owns. Only per-path GAIN
     // interpolation (binaural/stereo/surround-channel/SH-coefficient) is
-    // engine-owned, since those targets are format-branch-specific.
+    // engine-owned, since those targets are format-branch-specific. The one
+    // exception is engineComputesDistance (SpatialCore#4): see updateDistanceRamps.
     BinauralGains prevBinauralGains[MAX_SOURCES] = {};
     float prevStereoGainL[MAX_SOURCES] = {};
     float prevStereoGainR[MAX_SOURCES] = {};
@@ -938,6 +1010,28 @@ private:
     float lastGoodAzimuthDeg_[MAX_SOURCES] = {};
     float lastGoodElevationDeg_[MAX_SOURCES] = {};
     float lastGoodDistance_[MAX_SOURCES] = {};
+
+    // --- Distance curves (DIST-01, SpatialCore#4): the engine-computed distance gain, one
+    //     linear ramp per object across the block. Kept as end points instead of per-sample
+    //     buffers, so a block longer than prepared needs no extra memory. Audio thread only;
+    //     prepare() resets distanceRampsActive_. ---
+    void updateDistanceRamps (const RenderSources& sources, bool engineComputesDistance) noexcept;
+    // Sample s of the block being rendered (of the current piece, when it is split): the ramp
+    // when it is active, otherwise the consumer's distGainPerSample (1 when null).
+    float distanceGainAt (const RenderSources& sources, int t, int s) const noexcept
+    {
+        if (distanceRampsActive_)
+        {
+            const float frac = static_cast<float> (distanceRampOffset_ + s) * distanceRampInvN_;
+            return distanceRampStart_[t] + frac * (distanceRampEnd_[t] - distanceRampStart_[t]);
+        }
+        return (sources.distGainPerSample[t] != nullptr) ? sources.distGainPerSample[t][s] : 1.0f;
+    }
+    float distanceRampStart_[MAX_SOURCES] = {};
+    float distanceRampEnd_[MAX_SOURCES] = {};
+    float distanceRampInvN_ = 1.0f;
+    int   distanceRampOffset_ = 0;         // samples of this block already rendered (pieces)
+    bool  distanceRampsActive_ = false;    // the block in hand (or the last one) used the ramps
 };
 
 } // namespace spatialcore

@@ -137,7 +137,10 @@ add_library(SpatialCore STATIC
     src/Algorithms/DirectBinauralAlgorithm.cpp
     src/Algorithms/ConstantPowerAlgorithm.cpp
     # Core
+    src/Core/AirAbsorption.cpp
+    src/Core/DistanceCurves.cpp
     src/Core/SpatialMath.cpp
+    src/Core/ObjectLevelMeter.cpp
     # Binaural
     src/Binaural/HRTFDatabase.cpp
     src/Binaural/PartitionedConvolver.cpp
@@ -155,6 +158,7 @@ add_library(SpatialCore STATIC
     # Trajectory
     src/Trajectory/TrajectoryEngine.cpp
     src/Trajectory/DopplerVelocity.cpp
+    src/Trajectory/DopplerResampler.cpp
     # Engine
     src/Engine/RenderEngine.cpp
 )
@@ -291,6 +295,7 @@ add_library(SpatialCoreUI STATIC
     src/UI/IOSectionComponent.cpp
     src/UI/OSCSectionComponent.cpp
     src/UI/ObjectPanel.cpp
+    src/UI/RotateAllControl.cpp
 )
 
 # UI consumes Core types (e.g. MAX_SOURCES) — see SpatialCore/include/SpatialCore/Core/Types.h.

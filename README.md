@@ -21,18 +21,24 @@ SpatialCore takes audio objects with 3D positions (azimuth, elevation, distance)
 ### Spatialization Algorithms (8)
 - **Constant Power** — Cosine-distance all-speaker weighting, constant-power normalized (smooth, wide image)
 - **VBAP** — Vector Base Amplitude Panning (Pulkki 1997); below the horizon on height layouts it uses the ITU-R BS.2127 (EAR) lower-hemisphere construction and matches the EAR reference renderer, except behind the listener on 5.1.4 (see docs/integration-guide.md)
-- **VBIP** — Vector Base Intensity Panning (Pernaux, Boussard & Jot, DAFx-98) — VBAP gains raised to exponent 1/2 and renormalized, aiming the energy vector at the source; wider than VBAP. Single-band: the paper's high-frequency half at all frequencies (dual-band tracked in AndrewRahman/SpatialCore#20).
+- **VBIP** — Vector Base Intensity Panning (Pernaux, Boussard & Jot, DAFx-98) — VBAP gains raised to exponent 1/2 and renormalized, aiming the energy vector at the source; wider than VBAP. Single-band: the paper's high-frequency half at all frequencies (dual-band is not planned, AndrewRahman/SpatialCore#20).
 - **KNN** — K-Nearest Neighbor (inverse-distance-squared weighting)
 - **DBAP** — Distance-Based Amplitude Panning (Lossius et al., ICMC 2009; effective rolloff 12.04 dB, no spatial blur)
 - **MDAP** — Multiple-Direction Amplitude Panning (Pulkki, WASPAA 1999, source spread)
 - **Ambisonics** — 3rd-order HOA speaker decode with max-rE weighting (ACN/SN3D, no Condon-Shortley phase). The max-rE belongs to this speaker decode; the Ambisonics output formats are plain AmbiX and carry no weighting
 - **Direct Binaural** — Woodworth ITD+ILD (internal, for Simple profile)
 
+### Distance Attenuation
+- **DistanceCurve** — Inverse (default), InverseSquare, Linear or Exponential, chosen per object in `RenderSources::distanceCurve` and applied on every render path when `RenderBlockContext::engineComputesDistance` and `engineComputesGains` are both set; without `engineComputesGains` it has no effect on the stereo variants, nor on Simple binaural unless `engineSelectsHRTF` is set (see docs/integration-guide.md "Distance curves")
+
 ### HRTF Binaural Rendering
 - **HRTFDatabase** — SOFA file loading via libmysofa (from a file, from memory, or `loadFromBinaryData` for the embedded profiles), KD-tree HRIR lookup
 - **PartitionedConvolver** — Real-time FFT overlap-save convolution
 - **BinauralRenderer** — one per-source convolver pair per object slot (`MAX_SOURCES` = 32), double-buffered profile swap
 - **HRTF Profiles:** 5 SOFA HRTF profiles ship; `profileIndex` is 0–5, where 0 = Simple (Woodworth) and 1–5 select the SOFA profiles. The five SOFA files are MIT KEMAR, SADIE II D2, CIPIC Subject003, HUTUBS PP2, and Bernschuetz KU100. The files are embedded in the library at build time (`SPATIALCORE_EMBED_ALL_HRTF`, default ON; OFF embeds MIT KEMAR only), so a plugin needs no install step. A file with the same name as a built-in, placed in the system shared folder (`/Library/Application Support/Spatial Media Lab/HRTF/` on macOS, `%ProgramData%\Spatial Media Lab\HRTF\` on Windows), replaces that built-in at the next switch. One engine call, `RenderEngine::setHRTFProfile (profileIndex)`, switches profile click-free in the background and `getHRTFProfileStatus()` reports the result. Profile 0 (Simple) is the Woodworth path with a rear head-shadow and up/down pinna cue bank, so front, back, above and below no longer sound alike.
+
+### Air Absorption
+- Optional per-object high-frequency rolloff that grows with distance, on every rendering path (`RenderBlockContext::engineAppliesAirAbsorption`, off by default). It uses OpenSpatialDelay's curve and is exactly transparent at distance 0
 
 ### Output Format Support (23 formats)
 - 1 Binaural (HRTF head model)
@@ -54,14 +60,22 @@ SpatialCore takes audio objects with 3D positions (azimuth, elevation, distance)
 - Origin-point architecture: knobs = live origin, trajectories compute animated position
 - Forward/reverse direction per object
 
+### Doppler
+- **DopplerVelocity** — per-object pitch shift in semitones from the object's motion
+- **DopplerResampler** — applies it to the object's audio with a moving delay line, before `RenderEngine` (fixed latency of 40 ms plus 12 samples; see docs/integration-guide.md "Doppler")
+
 ### Shared UI Components
-- **SpatialMapComponent** — 2D top-down spatial map with object dragging, distance rings, elevation opacity encoding, trajectory glow trails
+- **SpatialMapComponent** — 2D top-down spatial map with object dragging, distance rings, elevation opacity encoding, trajectory glow trails, and optional per-object level rings (`setLevelMeter`)
+- **ObjectPalette** — One fixed colour per object slot (32), used by the map, the object panel and consumers (`getObjectColour (index)`)
+- **ObjectPanel** — Object tabs plus the azimuth, elevation, distance and trajectory controls; `setNumObjects` changes the object count at runtime, `setTrajectoryControlsVisible (false)` removes the trajectory cluster, and more than 12 tabs wrap into rows when they do not fit in one
+- **RotateAllControl** — One knob that turns every object about the listener and keeps their relative positions; it reports the angle and the consumer applies it with `SceneRotationGesture` (`Core/SceneRotation.h`)
 - **SMLLookAndFeel** — Dark theme (#0A0A14), cyan/purple/amber color system, 48px arc knobs
 - **ReverseSlider** — Azimuth knob (clockwise rotation = clockwise on map)
 - **IndicatorToggle** — Toggle pill with indicator dot
 - **StyledButton** — Centered-text button
 
 ### Utility DSP
+- `ObjectLevelMeter` — Lock-free per-object RMS levels from the audio thread to the UI
 - `softClip()` — Soft saturation for delay input and feedback
 - `outputLimiter()` — +2 dB (1.2589) tanh soft ceiling: `1.2589f * tanh(x / 1.2589f)`
 
@@ -185,13 +199,13 @@ Run all of these once, when you prepare a release (a release candidate or the fi
 6. The speaker-rig and DAW listening checks, by ear (the open ones are listed in `.planning/ROADMAP.md`).
 7. With the user's go-ahead, a manual CI run (next paragraph).
 
-CI (`.github/workflows/ci.yml`) runs only when started by hand (Actions, "SpatialCore CI", Run workflow, or `gh workflow run ci.yml`). Since PR #46 (2026-10-25) its only trigger is `workflow_dispatch`: no branch push, tag push, pull request or schedule starts it, and a manual run waits for the user's go-ahead. A run has five jobs: `macos-gate` on GitHub's Apple Silicon Mac (the Debug and Release parts of the full tier, plus the consumer harness, see "Consumer harness" below), `linux-tests` (the Release suite on Ubuntu; the allocation-trap cases report skipped there), `windows-build` (an MSVC build of every target, no test run), `coverage` (see "Coverage" below), and `realtime-nightly` when the `realtime` input is ticked (a manual run started from a `v*` tag runs it even with the input off). Because nothing on GitHub checks a push, the Release `ctest` of "Before merging or pushing to `main`" is the safety net before every push to `main`, which has no branch protection and is pushed to directly. `ctest --test-dir build-release` from the build root finds the tests too.
+CI (`.github/workflows/ci.yml`) runs only when started by hand (Actions, "SpatialCore CI", Run workflow, or `gh workflow run ci.yml`). Since PR #46 (2026-10-25) its only trigger is `workflow_dispatch`: no branch push, tag push, pull request or schedule starts it, and a manual run waits for the user's go-ahead. A run has five jobs: `macos-gate` on GitHub's Apple Silicon Mac (the Debug and Release parts of the full tier, plus the consumer harness, see "Consumer harness" below), `linux-tests` (the Release suite on Ubuntu; the allocation-trap cases report skipped there), `windows-build` (an MSVC build of every target, no test run), `coverage` (see "Coverage" below), and `realtime-nightly` only when the `realtime` input is ticked. Because nothing on GitHub checks a push, the Release `ctest` of "Before merging or pushing to `main`" is the safety net before every push to `main`, which has no branch protection and is pushed to directly. `ctest --test-dir build-release` from the build root finds the tests too.
 
 #### Realtime-safety check (full tier, before a release)
 
 This check is part of the full tier. It proves that nothing `RenderEngine::renderBlock` reaches allocates, takes a lock or races with another thread. Run steps 2-5 only when preparing a release (or by choice after a large change to audio-thread code), not on every edit, not at the end of every phase and not on a timer. Step 1, the 20-second `[rt]` trap, is cheap and already runs inside the Release `ctest` before every merge or push to `main`. Proved on macOS (Apple Silicon) only. On Linux the whole suite runs in CI, but the allocation and lock trap is built on macOS only, so its cases are skipped there; Windows is built in CI and its tests are not run. On Linux and Windows JUCE 9.0.0 selects its fallback FFT, whose `perform()` takes a `SpinLock` (`juce_FFT.cpp:115`), so the "no lock" part of this proof does not carry over to those platforms (see the note in `Binaural/SharedFFTCache.h`). No claim covers a real DAW.
 
-**Why it exists and when to run it.** Audio code must never pause. The host asks the plugin for a chunk of sound about every 10 milliseconds, and if the code grabs memory or waits for a lock at that moment, the chunk arrives late and the listener hears a click or a dropout. These faults come and go, so they are easy to miss when you listen to a test. A 2026-08-09 audit found real bugs of exactly this kind: two places in `BinauralRenderer` could allocate memory in a Release build (RTSF-01), and the trajectory values were read and written by different threads without protection (RTSF-02). Phase 5 fixed them and added this check (this section was added in commit `947fa58`, 2026-10-06) with the rule "every phase end and before a release". The ThreadSanitizer runs (steps 2-5) are slow because ThreadSanitizer watches every memory access, which makes the suite 5 to 15 times slower: about 17 minutes for the subset and about 32 minutes for the whole suite on this Mac, about 100 minutes on GitHub. For a pre-1.0 library with a few dozen users, the trade is: the 20-second trap (step 1) catches exactly the click-causing bugs and costs almost nothing, so it runs in every Release `ctest`; the ThreadSanitizer runs go before a release only, or by choice after a large change to audio-thread code (decision of 2026-10-24, STATE.md D-18). The `realtime-nightly` CI job has no schedule and no push or tag trigger: it runs only in a manual run of the workflow with `realtime` on (Actions, "SpatialCore CI", Run workflow, or `gh workflow run ci.yml -f realtime=true`), or in a manual run started from a `v*` tag, and a manual run waits for the user's go-ahead. The last full pass was CI run 39058330902 on 2026-10-17.
+**Why it exists and when to run it.** Audio code must never pause. The host asks the plugin for a chunk of sound about every 10 milliseconds, and if the code grabs memory or waits for a lock at that moment, the chunk arrives late and the listener hears a click or a dropout. These faults come and go, so they are easy to miss when you listen to a test. A 2026-08-09 audit found real bugs of exactly this kind: two places in `BinauralRenderer` could allocate memory in a Release build (RTSF-01), and the trajectory values were read and written by different threads without protection (RTSF-02). Phase 5 fixed them and added this check (this section was added in commit `947fa58`, 2026-10-06) with the rule "every phase end and before a release". The ThreadSanitizer runs (steps 2-5) are slow because ThreadSanitizer watches every memory access, which makes the suite 5 to 15 times slower: about 17 minutes for the subset and about 32 minutes for the whole suite on this Mac, about 100 minutes on GitHub. For a pre-1.0 library with a few dozen users, the trade is: the 20-second trap (step 1) catches exactly the click-causing bugs and costs almost nothing, so it runs in every Release `ctest`; the ThreadSanitizer runs go before a release only, or by choice after a large change to audio-thread code (decision of 2026-10-24, STATE.md D-18). The `realtime-nightly` CI job has no schedule and no push or tag trigger: it runs only in a manual run of the workflow with `realtime` on (Actions, "SpatialCore CI", Run workflow, or `gh workflow run ci.yml -f realtime=true`), and a manual run waits for the user's go-ahead. The last full pass was CI run 39058330902 on 2026-10-17.
 
 ```bash
 # 1. Allocation and lock trap, Release (macOS only, skipped elsewhere; also part of the Release ctest).
@@ -234,11 +248,11 @@ cmake -S . -B build-demo -DSPATIALCORE_BUILD_EXAMPLES=ON -DSPATIALCORE_BUILD_TES
 cmake --build build-demo --target SpatialCoreDemo -j8
 ```
 
-Run it with no arguments for the interactive app. `--screenshots <dir>` writes `before-drag.png` and `after-drag.png` with no window and no audio device. `--selftest` drives the OSC, query, trajectory and map routes through `RenderEngine` on loopback and exits 0 when all four pass.
+Run it with no arguments for the interactive app. It shows all 32 object slots, the object panel, the rotate-all control and the level rings. `--screenshots <dir>` writes `before-drag.png`, `after-drag.png`, `32-objects.png`, `levels.png`, `rotate-before.png` and `rotate-after.png` with no window and no audio device. `--selftest` drives the OSC, query, trajectory, map and rotate-all routes and the level meter through `RenderEngine` on loopback and exits 0 when all six pass.
 
 ### Consumer harness
 
-`examples/harness/` is a throwaway plugin that consumes SpatialCore the way OpenSpatialDelay does: through a real git submodule of this repository, fetched from GitHub at a pushed commit. It links both `SpatialCore` and `SpatialCoreUI`, includes both umbrella headers, uses the embedded HRTF data, switches on every opt-in `RenderEngine` feature, and ends with a headless sound check of every output format. The commit must be pushed first, because the harness never reads the local source folder:
+`examples/harness/` is a throwaway plugin that consumes SpatialCore the way OpenSpatialDelay does: through a real git submodule of this repository, fetched from GitHub at a pushed commit. It links both `SpatialCore` and `SpatialCoreUI`, includes both umbrella headers, uses the embedded HRTF data, switches on every opt-in `RenderEngine` feature (all six `engine...` flags of `RenderBlockContext`), and ends with a headless sound check of every output format. The commit must be pushed first, because the harness never reads the local source folder:
 
 ```bash
 git push origin HEAD

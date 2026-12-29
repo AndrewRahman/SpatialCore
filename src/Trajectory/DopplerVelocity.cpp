@@ -1,5 +1,7 @@
 #include <SpatialCore/Trajectory/DopplerVelocity.h>
+#include <SpatialCore/Core/SpatialMath.h>
 #include <juce_core/juce_core.h>
+#include "../Core/FloatSemanticsGuard.h"   // WR-04: no fast-math in this TU
 
 namespace spatialcore
 {
@@ -17,9 +19,9 @@ void DopplerVelocity::update (int objectIndex, float azRad, float elRad, float d
     {
         if (posChanged_[objectIndex])
         {
-            // Convert to Cartesian (physical scale: 0..10m)
-            float physDist     = dist * 10.0f;
-            float prevPhysDist = prevDist_[objectIndex] * 10.0f;
+            // Convert to Cartesian, in metres
+            float physDist     = distanceToMetres (dist);
+            float prevPhysDist = distanceToMetres (prevDist_[objectIndex]);
 
             float cx = physDist     * std::cos (elRad) * std::sin (azRad);
             float cy = physDist     * std::cos (elRad) * std::cos (azRad);
@@ -34,6 +36,11 @@ void DopplerVelocity::update (int objectIndex, float azRad, float elRad, float d
             float distToEarCur  = std::sqrt (dxC * dxC + cy * cy + cz * cz);
             float distToEarPrev = std::sqrt (dxP * dxP + py * py + pz * pz);
             float rawVelocity = (distToEarCur - distToEarPrev) / blockDuration;
+
+            // A non-finite position gives no velocity. The clamp below lets NaN through, and NaN
+            // would stay in smoothedVelocity_ and hold the pitch at -12 semitones (SpatialCore#17).
+            if (! std::isfinite (rawVelocity))
+                rawVelocity = 0.0f;
 
             // Clamp velocity to prevent extreme pitch transients
             rawVelocity = juce::jlimit (-50.0f, 50.0f, rawVelocity);

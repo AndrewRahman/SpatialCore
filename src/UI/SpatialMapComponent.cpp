@@ -1,4 +1,6 @@
 #include <SpatialCore/UI/SpatialMapComponent.h>
+#include <SpatialCore/UI/ObjectPalette.h>
+#include <SpatialCore/Core/SpatialMath.h>
 #include "SpatialCoreUIFontData.h"
 #include <atomic>
 #include <cmath>
@@ -23,41 +25,18 @@ namespace
     }
 }
 
+// The colours themselves are in ObjectPalette.h, which the map reads directly. This array is the
+// same colours for consumers that index it.
+static_assert (MAX_SOURCES == 32, "add the new object slots to objectColours below");
 const juce::Colour SpatialMapComponent::objectColours[SpatialMapComponent::MAX_SOURCES] = {
-    juce::Colour (0xffED5E5E),  //  1 red        — hsl(0, 80%, 65%)
-    juce::Colour (0xffEDA65E),  //  2 orange     — hsl(30, 80%, 65%)
-    juce::Colour (0xffACD435),  //  3 lime       — hsl(75, 65%, 52%)
-    juce::Colour (0xff3BCE6C),  //  4 green      — hsl(140, 60%, 52%)
-    juce::Colour (0xff3CDDA7),  //  5 teal       — hsl(160, 70%, 55%)
-    juce::Colour (0xff52E0E0),  //  6 cyan       — hsl(180, 70%, 60%)
-    juce::Colour (0xff4DB3E6),  //  7 light blue — hsl(200, 75%, 60%)
-    juce::Colour (0xff6390E9),  //  8 blue       — hsl(220, 75%, 65%)
-    juce::Colour (0xff6767E4),  //  9 indigo     — hsl(240, 70%, 65%)
-    juce::Colour (0xffA667E4),  // 10 violet     — hsl(270, 70%, 65%)
-    juce::Colour (0xffE467E4),  // 11 magenta    — hsl(300, 70%, 65%)
-    juce::Colour (0xffE963A6),  // 12 rose       — hsl(330, 75%, 65%)
-    // 13 to 32 (SC-21, SpatialCore#31): 13-24 are hues 1-12 at brightness x 0.70, 25-32 are
-    // hues 1-8 at saturation x 0.45. The literals are the contract.
-    juce::Colour (0xffA64242),  // 13 red, darker
-    juce::Colour (0xffA67442),  // 14 orange, darker
-    juce::Colour (0xff789425),  // 15 lime, darker
-    juce::Colour (0xff29904C),  // 16 green, darker
-    juce::Colour (0xff2A9B75),  // 17 teal, darker
-    juce::Colour (0xff399D9D),  // 18 cyan, darker
-    juce::Colour (0xff367DA1),  // 19 light blue, darker
-    juce::Colour (0xff4565A3),  // 20 blue, darker
-    juce::Colour (0xff4848A0),  // 21 indigo, darker
-    juce::Colour (0xff7448A0),  // 22 violet, darker
-    juce::Colour (0xffA048A0),  // 23 magenta, darker
-    juce::Colour (0xffA34574),  // 24 rose, darker
-    juce::Colour (0xffEDADAD),  // 25 red, paler
-    juce::Colour (0xffEDCDAD),  // 26 orange, paler
-    juce::Colour (0xffC2D48C),  // 27 lime, paler
-    juce::Colour (0xff8CCEA2),  // 28 green, paler
-    juce::Colour (0xff95DDC5),  // 29 teal, paler
-    juce::Colour (0xffA0E0E0),  // 30 cyan, paler
-    juce::Colour (0xffA1CFE6),  // 31 light blue, paler
-    juce::Colour (0xffADC1E9),  // 32 blue, paler
+    getObjectColour (0), getObjectColour (1), getObjectColour (2), getObjectColour (3),
+    getObjectColour (4), getObjectColour (5), getObjectColour (6), getObjectColour (7),
+    getObjectColour (8), getObjectColour (9), getObjectColour (10), getObjectColour (11),
+    getObjectColour (12), getObjectColour (13), getObjectColour (14), getObjectColour (15),
+    getObjectColour (16), getObjectColour (17), getObjectColour (18), getObjectColour (19),
+    getObjectColour (20), getObjectColour (21), getObjectColour (22), getObjectColour (23),
+    getObjectColour (24), getObjectColour (25), getObjectColour (26), getObjectColour (27),
+    getObjectColour (28), getObjectColour (29), getObjectColour (30), getObjectColour (31),
 };
 
 SpatialMapComponent::MonoFaces::MonoFaces()
@@ -117,6 +96,12 @@ void SpatialMapComponent::generateStars()
     }
 }
 
+juce::String SpatialMapComponent::metresLabel (float distance)
+{
+    const int tenths = juce::roundToInt (distanceToMetres (distance) * 10.0f);
+    return (tenths % 10 == 0 ? juce::String (tenths / 10) : juce::String ((float) tenths / 10.0f, 1)) + " m";
+}
+
 juce::Point<float> SpatialMapComponent::spatialToPixel (float azimuthDeg, float dist) const
 {
     float radius = std::min (getWidth(), getHeight()) * 0.45f;
@@ -146,6 +131,14 @@ std::pair<float, float> SpatialMapComponent::pixelToSpatial (juce::Point<float> 
     return { azDeg, dist };
 }
 
+float SpatialMapComponent::dotSizeFor (int index) const
+{
+    float z = std::sin (juce::degreesToRadians (objects[(size_t)index].elevationDeg));  // -1..+1
+    float baseDiam = (index == selectedObject) ? 18.0f : 14.0f;
+    float elevScale = (z >= 0.0f) ? 5.0f : 3.0f;  // asymmetric: +5px up, -3px down
+    return baseDiam + elevScale * z;
+}
+
 int SpatialMapComponent::findObjectAt (juce::Point<float> pos) const
 {
     // Issue Spatial-Media-Lab/OpenSpatialDelay#98: Check selected tap first (it renders on top)
@@ -155,12 +148,7 @@ int SpatialMapComponent::findObjectAt (juce::Point<float> pos) const
         auto p = spatialToPixel (objects[(size_t)i].azimuthDeg, objects[(size_t)i].distance);
 
         // Variable hit radius based on elevation-dependent dot size
-        float elDeg = objects[(size_t)i].elevationDeg;
-        float z = std::sin (juce::degreesToRadians (elDeg));
-        float baseDiam = (i == selectedObject) ? 18.0f : 14.0f;
-        float elevScale = (z >= 0.0f) ? 5.0f : 3.0f;  // asymmetric: bigger up, gentler down
-        float currentDotSize = baseDiam + elevScale * z;
-        float hitRadius = std::max (currentDotSize * 0.5f + 2.0f, 10.0f);
+        float hitRadius = std::max (dotSizeFor (i) * 0.5f + 2.0f, 10.0f);
 
         return p.getDistanceFrom (pos) < hitRadius;
     };
@@ -187,6 +175,42 @@ void SpatialMapComponent::setObjectState (int index, float azimuthDeg, float ele
     objects[(size_t)index].distance     = distance;
     objects[(size_t)index].enabled      = enabled;
     repaint();
+}
+
+void SpatialMapComponent::paintLevels (juce::Graphics& g) const
+{
+    for (int i = 0; i < numObjects_; ++i)
+    {
+        const auto& o = objects[(size_t)i];
+        const float level = ObjectLevelMeter::toDisplayRange (levelMeter->getLevel (i));
+        if (! o.enabled || level <= 0.0f) continue;
+
+        auto pos = spatialToPixel (o.azimuthDeg, o.distance);
+        pos = { std::round (pos.x), std::round (pos.y) };
+
+        // The glow is a band around the dot. Nothing is painted under the dot itself: below ear
+        // level its fill is transparent, and a glow behind it would hide the number.
+        const float innerR = dotSizeFor (i) * 0.5f + 1.0f;
+        const float thickness = 1.0f + level;
+
+        // The quietest ring sits just outside the dot, or outside the selection halo. It grows by up
+        // to 15 px, or by as much as keeps it 1 px inside the map.
+        const float quietR = innerR + (i == selectedObject ? 4.0f : 2.0f);
+        const float edge = std::min ({ pos.x, pos.y, (float) getWidth() - pos.x, (float) getHeight() - pos.y });
+        const float largestR = std::min (quietR + 15.0f, edge - 2.0f);
+        const float ringR = std::max (innerR + 1.0f, std::min (quietR, largestR)
+                                                   + level * std::max (0.0f, largestR - quietR));
+
+        const auto colour = getObjectColour (i);
+        juce::Path band;
+        band.setUsingNonZeroWinding (false);
+        band.addEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f);
+        band.addEllipse (pos.x - innerR, pos.y - innerR, innerR * 2.0f, innerR * 2.0f);
+        g.setColour (colour.withAlpha (0.08f + 0.27f * level));
+        g.fillPath (band);
+        g.setColour (colour.withAlpha (0.25f + 0.65f * level));
+        g.drawEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f, thickness);
+    }
 }
 
 void SpatialMapComponent::paint (juce::Graphics& g)
@@ -285,7 +309,8 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         g.drawEllipse (cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f, 0.7f);
     }
 
-    // Ring labels: distance values at 30° (lower-right), meter values at 210° (upper-left)
+    // Ring labels: distance values at 30° (lower-right), metres at 210° (upper-left). The radius is
+    // linear in distance (spatialToPixel), so the ring at r is at distance r.
     g.setColour (textEtched.withAlpha (0.45f));
     g.setFont (makeFont (monoFaces_->regular, 9.0f));
     for (int ri = 1; ri <= 4; ++ri)
@@ -300,12 +325,11 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         g.drawText (juce::String (r, 2), juce::roundToInt (lx), juce::roundToInt (ly), 28, 10,
                     juce::Justification::centredLeft);
 
-        // Meter values at 210° (upper-left from center)
+        // Metres at 210° (upper-left from center)
         float ulAngle = juce::MathConstants<float>::pi * 7.0f / 6.0f;  // 210° in screen coords
-        float mx = cx + std::cos (ulAngle) * ringR - 30.0f;
+        float mx = cx + std::cos (ulAngle) * ringR - 36.0f;
         float my = cy + std::sin (ulAngle) * ringR - 12.0f;
-        int meters = juce::roundToInt (r * r * 20.0f);
-        g.drawText (juce::String (meters) + "m", juce::roundToInt (mx), juce::roundToInt (my), 28, 10,
+        g.drawText (metresLabel (r), juce::roundToInt (mx), juce::roundToInt (my), 34, 10,
                     juce::Justification::centredRight);
     }
 
@@ -327,6 +351,10 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         g.drawLine (cx, cy + reticleR, cx, cy + reticleR + armLen, 0.5f);
     }
 
+    // Object levels, under the cardinals and every dot (SpatialCore#7)
+    if (levelMeter != nullptr)
+        paintLevels (g);
+
     // Cardinals — JetBrains Mono Medium, wide tracking, larger text
     g.setColour (textEtched);
     g.setFont (makeFont (monoFaces_->medium, 14.0f, 0.2f));
@@ -344,7 +372,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         && trajectoryStates[(size_t)selectedObject].shape != 0)
     {
         auto& ts = trajectoryStates[(size_t)selectedObject];
-        auto objCol = objectColours[selectedObject];
+        auto objCol = getObjectColour (selectedObject);
 
         // --- Glow trail: sample trajectory path at ~240 phase points ---
         // Higher sample count for smooth trails with large origin-relative shapes
@@ -497,17 +525,13 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         // (no stems — matches IEM StereoEncoder / Nuendo / Pro Tools industry standard)
         float elDeg = objects[(size_t)i].elevationDeg;
         bool isAbove = (elDeg >= 0.0f);
-        float z = std::sin (juce::degreesToRadians (elDeg));  // -1..+1
-
-        float baseDiam = (i == selectedObject) ? 18.0f : 14.0f;
-        float elevScale = (z >= 0.0f) ? 5.0f : 3.0f;  // asymmetric: +5px up, -3px down
-        float dotSize = baseDiam + elevScale * z;
+        float dotSize = dotSizeFor (i);
         float half = dotSize * 0.5f;
 
         // 1. Selection halo (scales with dot, alpha adapts by hemisphere)
         if (i == selectedObject)
         {
-            g.setColour (objectColours[i].withAlpha (isAbove ? 0.3f : 0.15f));
+            g.setColour (getObjectColour (i).withAlpha (isAbove ? 0.3f : 0.15f));
             float haloSize = dotSize + 8.0f;
             float haloHalf = haloSize * 0.5f;
             g.fillEllipse (pos.x - haloHalf, pos.y - haloHalf, haloSize, haloSize);
@@ -522,7 +546,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
 
             // Soft ambient glow (always present when active)
             float ambientR = half + 8.0f + act * 6.0f;
-            g.setColour (objectColours[i].withAlpha (act * 0.20f));
+            g.setColour (getObjectColour (i).withAlpha (act * 0.20f));
             g.fillEllipse (pos.x - ambientR, pos.y - ambientR, ambientR * 2.0f, ambientR * 2.0f);
 
             // Expanding pulse ring (prototype tapPulse keyframes)
@@ -554,7 +578,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
             if (ringOpacity > 0.01f)
             {
                 float ringR = (half + 4.0f) * ringScale;
-                g.setColour (objectColours[i].withAlpha (ringOpacity * act));
+                g.setColour (getObjectColour (i).withAlpha (ringOpacity * act));
                 g.drawEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f, 1.5f);
             }
         }
@@ -576,8 +600,8 @@ void SpatialMapComponent::paint (juce::Graphics& g)
                 coreBrightness = 1.4f - ((phase - 0.08f) / 0.10f) * 0.4f;
         }
         auto coreColour = (coreBrightness > 1.01f)
-                        ? objectColours[i].brighter (coreBrightness - 1.0f)
-                        : objectColours[i];
+                        ? getObjectColour (i).brighter (coreBrightness - 1.0f)
+                        : getObjectColour (i);
 
         g.setColour (coreColour);
         g.strokePath (dotPath, juce::PathStrokeType (1.2f));
@@ -590,7 +614,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         //    Converts glyphs to a Path, then fills + strokes for guaranteed visual weight.
         //    GlyphArrangement getBoundingBox() centers on actual pixel bounds (no descent offset).
         {
-            auto labelColour = isAbove ? juce::Colour (0xff161820) : objectColours[i];
+            auto labelColour = isAbove ? juce::Colour (0xff161820) : getObjectColour (i);
             juce::Font labelFont = makeFont (monoFaces_->bold, 10.0f);
             juce::GlyphArrangement glyphs;
             juce::String numText (i + 1);
@@ -617,7 +641,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         if (drawElevationLabel)
         {
             float labelOffsetY = isAbove ? -(half + 14.0f) : (half + 2.0f);
-            g.setColour (objectColours[i].withAlpha (0.85f));
+            g.setColour (getObjectColour (i).withAlpha (0.85f));
             g.setFont (makeFont (monoFaces_->regular, 11.0f));
             juce::String elText = (elDeg > 0.0f ? "+" : "")
                                 + juce::String (juce::roundToInt (elDeg))

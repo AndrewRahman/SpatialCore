@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <SpatialCore/Core/Types.h>
+#include <SpatialCore/Core/ObjectLevelMeter.h>
 #include <SpatialCore/Trajectory/TrajectoryEngine.h>
 #include <array>
 #include <vector>
@@ -42,6 +43,19 @@ public:
         replaces — set once at construction, lives for the app's lifetime). */
     void setTrajectoryEngine (const TrajectoryEngine* engine) { trajectoryEngine = engine; }
 
+    /** Draws each enabled object's level as a glow and a ring around its dot: larger and brighter
+        when louder, nothing at or below -60 dBFS (UI-04, SpatialCore#7). A ring near the edge
+        of the map grows less, so it stays inside. The audio thread writes
+        the meter and paint() reads it, so repaint on a timer. Optional: with no meter (the
+        default) the map looks as it always did. Owned by the caller, normally the processor, and
+        must outlive the map; pass nullptr to turn the display off. Independent of
+        setObjectActivityLevel. */
+    void setLevelMeter (const ObjectLevelMeter* meter) { levelMeter = meter; repaint(); }
+
+    /** The metre label of a ring at this normalised distance, for example "2.5 m" or "10 m"
+        (distanceToMetres, SpatialCore#16). At most one decimal, none for a whole number. */
+    static juce::String metresLabel (float distance);
+
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
@@ -73,6 +87,7 @@ public:
     std::function<void (int objectIndex)> onDragEnded;
 
     static constexpr int MAX_SOURCES = spatialcore::MAX_SOURCES;
+    /** One colour per object slot, the same values as getObjectColour (ObjectPalette.h). */
     static const juce::Colour objectColours[MAX_SOURCES];
 
     /** Return the object's centre position within this component, in local
@@ -160,6 +175,7 @@ private:
     bool labelAllEnabledForScreenshot = false;  // issue Spatial-Media-Lab/OpenSpatialDelay#168 round 2: elevation-map mode
     bool drawFullTrajectoryForScreenshot = false;  // issue Spatial-Media-Lab/OpenSpatialDelay#168 round 3: hero screenshot
     const TrajectoryEngine* trajectoryEngine = nullptr;  // for Random trail look-ahead
+    const ObjectLevelMeter* levelMeter = nullptr;        // per-object levels, read in paint()
 
     juce::ListenerList<Listener> listeners;
 
@@ -167,6 +183,8 @@ private:
     juce::Point<float> spatialToPixel (float azimuthDeg, float distance) const;
     std::pair<float, float> pixelToSpatial (juce::Point<float> pixel) const;
     int findObjectAt (juce::Point<float> pos) const;
+    void paintLevels (juce::Graphics& g) const;
+    float dotSizeFor (int index) const;  // diameter in px: selection and elevation
 
     // v0.7: Star field — deterministic twinkling dots
     struct Star { float x, y, phase, speed, size; juce::Colour colour; };

@@ -7,7 +7,9 @@
 //     queries are answered through ADMOSCSender::queueReply (D-08a);
 //   - trajectories: a 60 Hz timer ticks TrajectoryEngine, setting TrajectoryState::reverse itself
 //     because getState() always reports false (RESEARCH Pitfall 3), and ticks ADMOSCSender;
-//   - the spatial map: a drag arrives through SpatialMapComponent::Listener.
+//   - the spatial map: a drag arrives through SpatialMapComponent::Listener. The object panel's
+//     knobs and the rotate-all control (RotateAllControl::Listener) move objects the same way.
+// Levels go the other way: renderAudio() feeds an ObjectLevelMeter and the map draws it.
 // The message thread keeps the position in per-object atomics. The audio callback reads the atomics
 // and calls RenderEngine::renderBlock with both opt-in flags set (engineComputesGains and
 // engineDerivesDispatch, D-18). The glue lives here, in the consumer, never in the library (D-12).
@@ -18,10 +20,16 @@
 // read there: its output is copied into the atomics on the message thread (its getters are lock-free
 // atomics since RTSF-02, but copying on the message thread stays the recommended flow).
 
+#include <SpatialCore/Core/ObjectLevelMeter.h>
+#include <SpatialCore/Core/SceneRotation.h>
 #include <SpatialCore/Engine/RenderEngine.h>
 #include <SpatialCore/OSC/ADMOSCReceiver.h>
 #include <SpatialCore/OSC/ADMOSCSender.h>
+#include <SpatialCore/Trajectory/DopplerResampler.h>
+#include <SpatialCore/Trajectory/DopplerVelocity.h>
 #include <SpatialCore/Trajectory/TrajectoryEngine.h>
+#include <SpatialCore/UI/ObjectPanel.h>
+#include <SpatialCore/UI/RotateAllControl.h>
 #include <SpatialCore/UI/SMLLookAndFeel.h>
 #include <SpatialCore/UI/SpatialMapComponent.h>
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -35,11 +43,12 @@
 class DemoComponent : public juce::Component,
                       public juce::AudioIODeviceCallback,
                       private spatialcore::SpatialMapComponent::Listener,
+                      private spatialcore::RotateAllControl::Listener,
                       private spatialcore::ADMOSCReceiver::Listener,
                       private juce::Timer
 {
 public:
-    static constexpr int kNumObjects = 4;
+    static constexpr int kNumObjects = spatialcore::MAX_SOURCES;
 
     DemoComponent();
     ~DemoComponent() override;
@@ -52,10 +61,19 @@ public:
     void setObject (int index, float azimuthDeg, float elevationDeg, float distance, bool enabled);
 
     // The scene the screenshots and the interactive window start from: object 1 above, object 2
-    // below, object 3 at ear level, object 4 off.
+    // below, object 3 at ear level, the rest off.
     void setDefaultScene();
 
-    // Hides the shape / speed / reverse row so the map fills the component (screenshots).
+    // Every object on, on three rings, each with its own tone level (gain 0 is silent).
+    void setFullScene();
+
+    // The tone level of one object. Any thread.
+    void setObjectGain (int index, float gain);
+
+    // Shows or hides the level rings on the map.
+    void setLevelsVisible (bool visible);
+
+    // Hides the object panel and the toggles so the map fills the component (screenshots).
     void setControlsVisible (bool visible);
 
     // Sizes every buffer the audio path uses and prepares the engine for Binaural output.
@@ -74,6 +92,11 @@ public:
     // Offline: writes before-drag.png and after-drag.png into `dir` (D-03) and appends one report
     // line per image to `report`. Returns false when a file cannot be written.
     bool writeDragScreenshots (const juce::File& dir, juce::String& report);
+
+    // Offline: writes 32-objects.png (every colour on the map and the panel), levels.png (silent to
+    // loud objects) and rotate-before.png / rotate-after.png (the rotate-all control turned 90
+    // degrees). Same contract as writeDragScreenshots.
+    bool writeFeatureScreenshots (const juce::File& dir, juce::String& report);
 
     //==========================================================================
     // Interactive wiring (message thread).
@@ -120,6 +143,9 @@ private:
     void objectPositionChanged (int objectIndex, float azimuthDeg, float distance) override;
     void objectSelected (int objectIndex) override;
 
+    // RotateAllControl::Listener (message thread).
+    void sceneRotationChanged (float rotationDeg) override;
+
     // ADMOSCReceiver::Listener (message thread).
     void admPositionReceived (int objectIndex, float azimuthDeg, float elevationDeg, float distance) override;
     void admPositionQueried (int objectIndex, spatialcore::ADMPositionQuery kind) override;
@@ -128,6 +154,10 @@ private:
 
     struct Origin { float az = 0.0f, el = 0.0f, dist = 0.5f; };
 
+    void setUpPanel();
+    void moveObject (int index, float azimuthDeg, float elevationDeg, float distance);
+    void turnRotateAll (float rotationDeg);
+    juce::String describeLevels() const;
     void storePosition (int index, float azimuthDeg, float elevationDeg, float distance);
     void showObjectInControls (int index);
     void sendOsc();
@@ -144,14 +174,19 @@ private:
     void selfTestQuery();
     void selfTestTrajectory();
     void selfTestMap();
+    void selfTestRotateAll();
+    void selfTestLevels();
 
     spatialcore::SMLLookAndFeel lookAndFeel_;
     spatialcore::SpatialMapComponent map_ { kNumObjects };
 
-    // Message-thread control row for the selected object.
-    juce::ComboBox shapeBox_;
-    juce::Slider speedSlider_ { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    // Message-thread controls: the object panel for the selected object, with the rotate-all control
+    // as its extra column (the panel owns it), and two toggles.
+    spatialcore::ObjectPanel panel_ { lookAndFeel_, kNumObjects };
+    spatialcore::RotateAllControl* rotateAll_ = nullptr;
+    spatialcore::SceneRotationGesture rotation_;
     juce::ToggleButton reverseToggle_ { "Reverse" };
+    juce::ToggleButton levelsToggle_ { "Levels" };
     bool controlsVisible_ = true;
     int selectedObject_ = 0;
 
@@ -165,6 +200,10 @@ private:
     std::array<std::atomic<float>, kNumObjects> el_ {};
     std::array<std::atomic<float>, kNumObjects> dist_ {};
     std::array<std::atomic<bool>, kNumObjects> enabled_ {};
+    std::array<std::atomic<float>, kNumObjects> gain_ {};
+
+    // Written by the audio thread, read by the map when it paints.
+    spatialcore::ObjectLevelMeter levels_;
 
     // Message-thread only.
     std::array<Origin, kNumObjects> origin_ {};
@@ -184,6 +223,13 @@ private:
     std::array<std::vector<float>, kNumObjects> tone_;
     std::array<std::vector<float>, kNumObjects> distGain_;
     std::array<double, kNumObjects> tonePhase_ {};
+
+    // Doppler (SpatialCore#17), audio thread only. The position it follows is a smoothed copy of
+    // the 60 Hz atomics, in degrees and distance, so that it moves on every block.
+    spatialcore::DopplerVelocity dopplerVelocity_;
+    spatialcore::DopplerResampler dopplerResampler_;
+    std::array<Origin, kNumObjects> dopplerPosition_ {};
+    std::array<bool, kNumObjects> dopplerLive_ {};
     std::vector<float> offlineLeft_, offlineRight_;
 
     // Self-test state.

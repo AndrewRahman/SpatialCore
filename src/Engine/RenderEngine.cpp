@@ -537,6 +537,7 @@ void RenderEngine::prepare (double sampleRate, int maxBlockSize)
     fadeInPending_ = false;
     renderedSincePrepare_ = false;
     snapInterpolation_ = false;
+    distanceRampsActive_ = false;   // SpatialCore#4: the first block starts at its own gain
 
     // HRTF convolution: prepare both renderers (double-buffered)
     binauralRenderers[0].prepare (sampleRate, maxBlockSize);
@@ -556,6 +557,16 @@ void RenderEngine::prepare (double sampleRate, int maxBlockSize)
         sourceAccumBufPtrs[src] = sourceAccumStorage_.data() + src * maxBlockSize;
     wetBufL_.resize (static_cast<size_t> (maxBlockSize), 0.0f);
     wetBufR_.resize (static_cast<size_t> (maxBlockSize), 0.0f);
+
+    // SpatialCore#5: air-absorption filters and the filtered signals they write.
+    airScratch_.resize (static_cast<size_t> (MAX_SOURCES * maxBlockSize), 0.0f);
+    for (int t = 0; t < MAX_SOURCES; ++t)
+    {
+        airFilters_[t].prepare (sampleRate);
+        airFilterRunning_[t] = false;
+        airSlotUnfiltered_[t] = false;
+    }
+    airStageActive_ = false;
 
     // BUG-01: Simple-path cue bank for the actual sample rate.
     designSimpleCueBank (sampleRate);
@@ -728,7 +739,8 @@ void RenderEngine::renderBlock (const RenderSources& sources,
         return;
 
     // D-11: a block longer than prepare()'s maxBlockSize is rendered completely (the HRTF path in
-    // pieces, see renderDirectBinauralHRTF) and counted, never asserted: it is handled.
+    // pieces, see renderDirectBinauralHRTF, and every path while the air-absorption stage runs, see
+    // renderWithAirAbsorption) and counted, never asserted: it is handled.
     if (sources.numSamples > preparedMaxBlock_)
         oversizedBlockCount_.fetch_add (1, std::memory_order_relaxed);
 
@@ -803,6 +815,9 @@ void RenderEngine::renderBlock (const RenderSources& sources,
     blockLayout_ = &layout;
     renderThreadHash_.store (currentThreadHash(), std::memory_order_relaxed);
 
+    // SpatialCore#4: before the gain computation, which reads the ramps' end points.
+    updateDistanceRamps (src, blockCtx.engineComputesDistance);
+
     // SC-13 / SC-16: when the consumer opts in to either, work on a scratch
     // copy of the context (an assignment into an existing member, no
     // allocation) and dispatch on that instead. The dispatch chain itself is
@@ -849,9 +864,6 @@ void RenderEngine::renderBlock (const RenderSources& sources,
             jassertfalse;
     }
 
-    float* outL = (numOutCh > 0) ? outChannels[0] : nullptr;
-    float* outR = (numOutCh > 1) ? outChannels[1] : nullptr;
-
     // Engine-owned profile switching: pick up a ready renderer from the mailbox before the
     // dispatch. hrtfPath mirrors the dispatch chain below exactly.
     if (! claimed)
@@ -860,34 +872,13 @@ void RenderEngine::renderBlock (const RenderSources& sources,
     // BUG-01: the Simple path's cue filters hold state, which is only valid
     // while that path runs every block. Every other branch clears the flag so
     // the Simple path cold-starts when it resumes.
-    bool ranSimple = false;
-
-    if (ctx.isStereoVariant)
-    {
-        renderStereoVariant (src, ctx, outL, outR, numOutCh);
-    }
-    else if (ctx.isBinaural && ctx.engineSelectsHRTF)
-    {
-        // D-15: the engine owns the path choice and the Simple <-> HRTF blend.
-        ranSimple = renderBinauralWithProfileFade (src, ctx, outL, outR, numOutCh);
-    }
-    else if (ctx.isBinaural && ctx.useHRTF)
-    {
-        renderDirectBinauralHRTF (src, outL, outR, numOutCh, activeRendererIndex.load (std::memory_order_acquire));
-    }
-    else if (ctx.isBinaural)
-    {
-        renderSimpleBinauralWoodworth (src, ctx, outL, outR, numOutCh);
-        ranSimple = true;
-    }
-    else if (ctx.isAmbiOutput)
-    {
-        renderAmbisonicsOutput (src, ctx, outChannels, numOutCh);
-    }
-    else
-    {
-        renderDiscreteSurround (src, ctx, layout, outChannels, numOutCh);
-    }
+    //
+    // SpatialCore#5: the air-absorption filters sit between the sources and the dispatch. The stage
+    // keeps running after the flag goes off until every filter has glided open. An engine that was
+    // never prepared has no buffers for it and renders unfiltered.
+    const bool airStage = (ctx.engineAppliesAirAbsorption || airStageActive_) && preparedMaxBlock_ > 0;
+    const bool ranSimple = airStage ? renderWithAirAbsorption (src, ctx, layout, outChannels, numOutCh)
+                                    : dispatchRenderPath (src, ctx, layout, outChannels, numOutCh);
 
     simplePathRanLastBlock_ = ranSimple;
 
@@ -919,6 +910,172 @@ void RenderEngine::renderBlock (const RenderSources& sources,
     swapGenerationHandled_.store (blockSwapGeneration, std::memory_order_release);
 
     renderedSincePrepare_ = true;
+}
+
+//==============================================================================
+// updateDistanceRamps — DIST-01 (SpatialCore#4). Once per block, for every slot (live or not, so
+// a slot moved while silent does not glide from an old position when it comes back). The distances
+// are the sanitised ones, so the gains are always finite. Fixed-size loop: no allocation, lock or
+// logging (DR-1).
+//==============================================================================
+void RenderEngine::updateDistanceRamps (const RenderSources& sources, bool engineComputesDistance) noexcept
+{
+    const bool continuing = distanceRampsActive_ && ! snapInterpolation_;
+    distanceRampsActive_ = engineComputesDistance;
+    if (! engineComputesDistance)
+        return;
+
+    distanceRampOffset_ = 0;
+    distanceRampInvN_ = (sources.numSamples > 1) ? 1.0f / static_cast<float> (sources.numSamples - 1) : 1.0f;
+
+    for (int t = 0; t < MAX_SOURCES; ++t)
+    {
+        const float target = distanceCurveGain (sources.distanceCurve[t], sources.objects[t].distance);
+        distanceRampStart_[t] = continuing ? distanceRampEnd_[t] : target;
+        distanceRampEnd_[t] = target;
+    }
+}
+
+//==============================================================================
+// dispatchRenderPath — the 5-branch dispatch of renderBlock() (D-09: never reorder), for one
+// block, or for one piece of an oversized block when the air-absorption stage runs.
+//==============================================================================
+bool RenderEngine::dispatchRenderPath (const RenderSources& src, const RenderBlockContext& ctx,
+                                        const LayoutState& layout, float* const* outChannels, int numOutCh)
+{
+    float* outL = (numOutCh > 0) ? outChannels[0] : nullptr;
+    float* outR = (numOutCh > 1) ? outChannels[1] : nullptr;
+    bool ranSimple = false;
+
+    if (ctx.isStereoVariant)
+    {
+        renderStereoVariant (src, ctx, outL, outR, numOutCh);
+    }
+    else if (ctx.isBinaural && ctx.engineSelectsHRTF)
+    {
+        // D-15: the engine owns the path choice and the Simple <-> HRTF blend.
+        ranSimple = renderBinauralWithProfileFade (src, ctx, outL, outR, numOutCh);
+    }
+    else if (ctx.isBinaural && ctx.useHRTF)
+    {
+        renderDirectBinauralHRTF (src, outL, outR, numOutCh, activeRendererIndex.load (std::memory_order_acquire));
+    }
+    else if (ctx.isBinaural)
+    {
+        renderSimpleBinauralWoodworth (src, ctx, outL, outR, numOutCh);
+        ranSimple = true;
+    }
+    else if (ctx.isAmbiOutput)
+    {
+        renderAmbisonicsOutput (src, ctx, outChannels, numOutCh);
+    }
+    else
+    {
+        renderDiscreteSurround (src, ctx, layout, outChannels, numOutCh);
+    }
+
+    return ranSimple;
+}
+
+//==============================================================================
+// renderWithAirAbsorption — DIST-02, SpatialCore#5. Filters each object's mono signal into
+// airScratch_ and dispatches on the filtered copy, so whichever path runs (a Simple <-> HRTF fade
+// runs two) hears each object filtered exactly once. airScratch_ holds preparedMaxBlock_ samples per
+// object, so a longer block is rendered in pieces, each as a block of that length would be (D-11).
+//
+// The distance is block-rate, like every other position input; the filter glides to it by samples.
+// Whether a slot's filter starts with a glide is decided per slot: one that was heard unfiltered in
+// the previous block glides from open, one that was silent or absent starts at its own distance. A
+// slot can be unfiltered while the stage runs, when it started during the wind-down after the flag
+// went off. While the stage is stopped nothing tracks the slots, so every slot glides when it starts.
+// When the flag goes off every filter glides open and the stage stops. Neither switch clicks.
+//==============================================================================
+bool RenderEngine::renderWithAirAbsorption (const RenderSources& sources, const RenderBlockContext& ctx,
+                                             const LayoutState& layout, float* const* outChannels, int numOutCh)
+{
+    const int numSamples = sources.numSamples;
+    const bool enabled = ctx.engineAppliesAirAbsorption;
+    const bool stageWasStopped = ! airStageActive_ && renderedSincePrepare_;
+
+    bool stageNeeded = enabled;
+    for (int t = 0; t < MAX_SOURCES; ++t)
+    {
+        // A slot no path will render keeps no history, so it starts afresh when it returns.
+        const float* fade = sources.tapFadeGainPerSample[t];
+        const bool audible = sources.monoBuffers[t] != nullptr && fade != nullptr
+                             && (sources.objectLive[t] || fade[0] > 0.0f || fade[numSamples - 1] > 0.0f);
+        auto& filter = airFilters_[t];
+        const bool wasUnfiltered = stageWasStopped || airSlotUnfiltered_[t];
+        airSlotUnfiltered_[t] = audible && ! enabled && ! airFilterRunning_[t];
+
+        if (! audible || (! enabled && ! airFilterRunning_[t]))
+        {
+            airFilterRunning_[t] = false;
+            continue;
+        }
+
+        if (! airFilterRunning_[t])
+        {
+            filter.reset();
+            filter.setDistance (sources.objects[t].distance);
+            if (! wasUnfiltered)
+                filter.snapToTarget();
+            airFilterRunning_[t] = true;
+        }
+
+        filter.setDistance (enabled ? sources.objects[t].distance : 0.0f);
+        stageNeeded = stageNeeded || ! filter.isTransparent();
+    }
+    airStageActive_ = stageNeeded;
+
+    // Stack copies (fixed arrays, no heap, DR-1) whose pointers advance piece by piece. No path
+    // writes a channel past the 6th-order Ambisonics count.
+    //
+    // A renderer crossfade starts here, on the host block's length, so that it lasts as long as it
+    // does without the stage; the HRTF path then finds it already started.
+    if (! ctx.isStereoVariant && ctx.isBinaural && (ctx.engineSelectsHRTF || ctx.useHRTF))
+        beginRendererFadeIfSwapped (activeRendererIndex.load (std::memory_order_acquire), numSamples);
+
+    RenderSources piece = sources;
+    float* pieceOut[kMaxAmbiChannels] = {};
+    const int numPieceCh = std::min (numOutCh, kMaxAmbiChannels);
+    bool ranSimple = false;
+
+    for (int offset = 0; offset < numSamples; offset += preparedMaxBlock_)
+    {
+        piece.numSamples = std::min (preparedMaxBlock_, numSamples - offset);
+
+        for (int t = 0; t < MAX_SOURCES; ++t)
+        {
+            if (sources.tapFadeGainPerSample[t] != nullptr)
+                piece.tapFadeGainPerSample[t] = sources.tapFadeGainPerSample[t] + offset;
+            if (sources.distGainPerSample[t] != nullptr)
+                piece.distGainPerSample[t] = sources.distGainPerSample[t] + offset;
+            if (sources.monoBuffers[t] == nullptr)
+                continue;
+
+            piece.monoBuffers[t] = sources.monoBuffers[t] + offset;
+            if (airFilterRunning_[t])
+            {
+                float* filtered = airScratch_.data() + t * preparedMaxBlock_;
+                airFilters_[t].process (piece.monoBuffers[t], filtered, piece.numSamples);
+                piece.monoBuffers[t] = filtered;
+            }
+        }
+
+        for (int ch = 0; ch < numPieceCh; ++ch)
+            pieceOut[ch] = outChannels[ch] != nullptr ? outChannels[ch] + offset : nullptr;
+
+        // SpatialCore#4: the engine's distance ramp is one line across the whole host block, so each
+        // piece reads it from its own offset. (Set, not added: the HRTF path advances it as it goes.)
+        distanceRampOffset_ = offset;
+        ranSimple |= dispatchRenderPath (piece, ctx, layout, pieceOut, numPieceCh);
+
+        // The SC-20 snap belongs to the start of the block, as the next block would see it.
+        snapInterpolation_ = false;
+    }
+
+    return ranSimple;
 }
 
 //==============================================================================
@@ -1160,7 +1317,20 @@ void RenderEngine::computeObjectGains (const RenderSources& sources, const Layou
             surroundAlgorithm.computeGains (pos, layoutCtx, ctx.objChannelGains[t], ls.layout.numSpeakers);
 
         BinauralContext binCtx { binauralProfileIndex_, ctx.sampleRate, kDefaultBinauralProfiles };
-        ctx.objGains[t] = binauralAlgorithm_.computeBinauralGains (pos, binCtx);
+        if (distanceRampsActive_)
+        {
+            // SpatialCore#4: at the reference distance the algorithm's built-in law is exactly 1,
+            // which leaves the pan alone; the object's own curve then scales both ears.
+            SourcePosition unityPos = pos;
+            unityPos.distance = kDistanceCurveReference;
+            ctx.objGains[t] = binauralAlgorithm_.computeBinauralGains (unityPos, binCtx);
+            ctx.objGains[t].leftGain  *= distanceRampEnd_[t];
+            ctx.objGains[t].rightGain *= distanceRampEnd_[t];
+        }
+        else
+        {
+            ctx.objGains[t] = binauralAlgorithm_.computeBinauralGains (pos, binCtx);
+        }
 
         if (fillStereoGains)
         {
@@ -1169,6 +1339,8 @@ void RenderEngine::computeObjectGains (const RenderSources& sources, const Layou
             float dG = (sources.distGainPerSample[t] != nullptr && sources.numSamples > 0)
                            ? sources.distGainPerSample[t][sources.numSamples - 1]
                            : 1.0f;
+            if (distanceRampsActive_)
+                dG = distanceRampEnd_[t];   // SpatialCore#4
             if (! std::isfinite (dG))
                 dG = 0.0f; // T-03-07: a non-finite consumer gain must not poison the stereo ramp
             computeStereoModeGains (ctx.stereoMode, pos.azimuthRad, dG, ctx.objGainL[t], ctx.objGainR[t]);
@@ -1300,6 +1472,7 @@ bool RenderEngine::renderDirectBinauralHRTF (const RenderSources& sources, float
 
         // The SC-20 snap belongs to the start of the block, as the next block would see it.
         snapInterpolation_ = false;
+        distanceRampOffset_ += pieceLen;   // SpatialCore#4: the distance ramp spans the whole block
 
         for (int t = 0; t < MAX_SOURCES; ++t)
         {
@@ -1356,7 +1529,7 @@ bool RenderEngine::renderDirectBinauralHRTFChunk (const RenderSources& sources, 
             float tapFade = sources.tapFadeGainPerSample[t][s];
             if (tapFade <= 0.0f) continue;
             float objMono = (sources.monoBuffers[t] != nullptr) ? sources.monoBuffers[t][s] : 0.0f;
-            float dist = (sources.distGainPerSample[t] != nullptr) ? sources.distGainPerSample[t][s] : 1.0f;
+            float dist = distanceGainAt (sources, t, s);
             sourceAccumBufPtrs[t][s] = objMono * dist * tapFade;
         }
     }
@@ -1697,7 +1870,7 @@ void RenderEngine::renderAmbisonicsOutput (const RenderSources& sources,
             float objMono = (sources.monoBuffers[t] != nullptr) ? sources.monoBuffers[t][s] : 0.0f;
             if (tapFade <= 0.0f) continue;
 
-            float dist = (sources.distGainPerSample[t] != nullptr) ? sources.distGainPerSample[t][s] : 1.0f;
+            float dist = distanceGainAt (sources, t, s);
             float scaledMono = objMono * dist * tapFade;
 
             for (int c = 0; c < numAmbiCh; ++c)
@@ -1752,7 +1925,7 @@ void RenderEngine::renderDiscreteSurround (const RenderSources& sources,
             float objMono = (sources.monoBuffers[t] != nullptr) ? sources.monoBuffers[t][s] : 0.0f;
             if (tapFade <= 0.0f) continue;
 
-            float dist = (sources.distGainPerSample[t] != nullptr) ? sources.distGainPerSample[t][s] : 1.0f;
+            float dist = distanceGainAt (sources, t, s);
 
             for (int sp = 0; sp < numSpeakers; ++sp)
             {

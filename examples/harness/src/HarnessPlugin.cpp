@@ -88,8 +88,6 @@ void HarnessProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     const auto n = static_cast<size_t> (preparedBlockSize_);
     for (auto& b : monoBuffers_)
         b.assign (n, 0.0f);
-    for (auto& b : distanceGains_)
-        b.assign (n, 1.0f);
     tapFade_.assign (n, 1.0f);   // every object stays enabled, so the tap fade is a constant 1
     for (auto& b : renderBank_)
         b.assign (n, 0.0f);
@@ -150,11 +148,8 @@ void HarnessProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             state.distance = objectDistance_[idx].load (std::memory_order_relaxed);
             state.enabled = true;
 
-            std::fill_n (distanceGains_[idx].data(), count, spatialcore::distanceAttenuation (state.distance));
-
             sources.monoBuffers[t] = mono;
             sources.tapFadeGainPerSample[t] = tapFade_.data();
-            sources.distGainPerSample[t] = distanceGains_[idx].data();
             sources.objectLive[t] = true;
             sources.sourceEnabledBlock[t] = true;
             sources.objects[t] = state;
@@ -163,8 +158,9 @@ void HarnessProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         for (auto& channel : renderBank_)
             std::fill_n (channel.data(), count, 0.0f);
 
-        // All four opt-in flags, set on every block. Each one removes a piece of consumer glue and
-        // each default is false, so a consumer that sets none renders exactly as before.
+        // All six opt-in flags, set on every block. The first five each remove a piece of consumer
+        // glue; the sixth changes the sound. Every default is false, so a consumer that sets none
+        // renders exactly as before.
         RenderBlockContext ctx;
         ctx.sampleRate = preparedSampleRate_;
         // The engine computes objGains / objChannelGains (and, on a stereo variant, objGainL / objGainR
@@ -178,6 +174,13 @@ void HarnessProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         ctx.engineSelectsHRTF = true;
         // An output-format switch fades out and back in (a two-block dip) instead of clicking.
         ctx.engineFadesFormatSwitch = true;
+        // The engine turns each object's distance into its gain, ramped across the block, so
+        // distGainPerSample stays null. sources.distanceCurve[t] would pick another curve per object;
+        // the default is DistanceCurve::Inverse.
+        ctx.engineComputesDistance = true;
+        // Far objects lose high frequencies. The harness sets it to exercise the stage; a real plugin
+        // puts this one behind a user control.
+        ctx.engineAppliesAirAbsorption = true;
 
         engine_.renderBlock (sources, ctx, bankPointers, kMaxChannels);
 
