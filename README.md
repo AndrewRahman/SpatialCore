@@ -61,13 +61,17 @@ SpatialCore takes audio objects with 3D positions (azimuth, elevation, distance)
 - Forward/reverse direction per object
 
 ### Shared UI Components
-- **SpatialMapComponent** — 2D top-down spatial map with object dragging, distance rings, elevation opacity encoding, trajectory glow trails
+- **SpatialMapComponent** — 2D top-down spatial map with object dragging, distance rings, elevation opacity encoding, trajectory glow trails, and optional per-object level rings (`setLevelMeter`)
+- **ObjectPalette** — One fixed colour per object slot (32), used by the map, the object panel and consumers (`getObjectColour (index)`)
+- **ObjectPanel** — Object tabs plus the azimuth, elevation, distance and trajectory controls; the tabs wrap into rows when 32 do not fit in one
+- **RotateAllControl** — One knob that turns every object about the listener and keeps their relative positions; it reports the angle and the consumer applies it with `SceneRotationGesture` (`Core/SceneRotation.h`)
 - **SMLLookAndFeel** — Dark theme (#0A0A14), cyan/purple/amber color system, 48px arc knobs
 - **ReverseSlider** — Azimuth knob (clockwise rotation = clockwise on map)
 - **IndicatorToggle** — Toggle pill with indicator dot
 - **StyledButton** — Centered-text button
 
 ### Utility DSP
+- `ObjectLevelMeter` — Lock-free per-object RMS levels from the audio thread to the UI
 - `softClip()` — Soft saturation for delay input and feedback
 - `outputLimiter()` — +2 dB (1.2589) tanh soft ceiling: `1.2589f * tanh(x / 1.2589f)`
 
@@ -240,7 +244,7 @@ cmake -S . -B build-demo -DSPATIALCORE_BUILD_EXAMPLES=ON -DSPATIALCORE_BUILD_TES
 cmake --build build-demo --target SpatialCoreDemo -j8
 ```
 
-Run it with no arguments for the interactive app. `--screenshots <dir>` writes `before-drag.png` and `after-drag.png` with no window and no audio device. `--selftest` drives the OSC, query, trajectory and map routes through `RenderEngine` on loopback and exits 0 when all four pass.
+Run it with no arguments for the interactive app. It shows all 32 object slots, the object panel, the rotate-all control and the level rings. `--screenshots <dir>` writes `before-drag.png`, `after-drag.png`, `32-objects.png`, `levels.png`, `rotate-before.png` and `rotate-after.png` with no window and no audio device. `--selftest` drives the OSC, query, trajectory, map and rotate-all routes and the level meter through `RenderEngine` on loopback and exits 0 when all six pass.
 
 ### Consumer harness
 

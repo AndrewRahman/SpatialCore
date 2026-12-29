@@ -14,6 +14,8 @@
 #include <SpatialCore/Core/DistanceCurves.h>
 #include <SpatialCore/Core/SpatialMath.h>
 #include <SpatialCore/Core/AirAbsorption.h>
+#include <SpatialCore/Core/SceneRotation.h>
+#include <SpatialCore/Core/ObjectLevelMeter.h>
 #include <SpatialCore/Core/SimpleBinauralCues.h>
 
 // Algorithms

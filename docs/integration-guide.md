@@ -256,6 +256,47 @@ public:
 
 The individual headers (`<SpatialCore/UI/SpatialMapComponent.h>`, `<SpatialCore/UI/SMLLookAndFeel.h>` and the others) still work if you prefer to include only what you use.
 
+**Rotate the whole scene (`RotateAllControl`, SpatialCore#6).** The control is a knob; it holds no positions. It reports the way the map does, with a `Listener` and `onDragStarted` / `onDragEnded` around each change, and you apply the angle to your own azimuth parameters. Elevation and distance do not change. Rotate disabled objects too, and rotate the origin of an object that is on a trajectory:
+
+```cpp
+spatialcore::RotateAllControl rotateAll { smlLookAndFeel };
+spatialcore::SceneRotationGesture gesture;   // <SpatialCore/Core/SceneRotation.h>
+
+rotateAll.onDragStarted = [this] {
+    for (int i = 0; i < numObjects; ++i) {
+        azimuthParam(i)->beginChangeGesture();
+        gesture.capture(i, azimuthParam(i)->get());
+    }
+};
+void sceneRotationChanged(float rotationDeg) override {   // RotateAllControl::Listener
+    for (int i = 0; i < numObjects; ++i)
+        *azimuthParam(i) = gesture.getAzimuth(i, rotationDeg);
+}
+rotateAll.onDragEnded = [this] {
+    for (int i = 0; i < numObjects; ++i)
+        azimuthParam(i)->endChangeGesture();
+};
+rotateAll.addListener(this);      // editor constructor
+rotateAll.removeListener(this);   // editor destructor
+```
+
+Always rotate from the captured azimuths, as above. Adding each small step to the current value lets a parameter with a coarse step round every time, and the objects drift apart. Call `setRotation(0)` after loading a preset, because the knob shows only what the user has turned. A call while the user is turning the knob is ignored.
+
+**Show object levels on the map (`ObjectLevelMeter`, SpatialCore#7).** The processor owns the meter, the audio thread feeds it, and the map draws a ring around each object that grows with its level. An object at or below -60 dBFS gets no ring:
+
+```cpp
+spatialcore::ObjectLevelMeter levelMeter;             // processor member
+
+levelMeter.prepare(sampleRate);                       // prepareToPlay
+levelMeter.process(i, objectBuffer, numSamples);      // processBlock, every object, every block;
+                                                      // nullptr for an object that is off
+levelMeter.reset();                                   // releaseResources
+
+spatialMap.setLevelMeter(&processor.levelMeter);      // editor constructor
+```
+
+`process` and `setLevel` take no lock and allocate nothing. If you already measure a level, store it with `setLevel(i, rms)` instead of calling `process`. Meter the signal you want shown: the object's input shows what is playing, and the signal after distance gain shows what is heard. The map reads the meter when it paints, so repaint it on your UI timer. If a host stops calling `processBlock` without `releaseResources`, the last levels stay on screen. A map with no meter looks as it did before.
+
 **Share one `SMLLookAndFeel` across editors.** An `SMLLookAndFeel` loads its seven typefaces when it is constructed, so a look-and-feel created per editor repeats that work for every open editor window (the per-instance duplication behind `Spatial-Media-Lab/OpenSpatialDelay#131`). Create one, for example as a member of the processor or in a shared pointer, and have each editor call `setLookAndFeel` with it; clear it in the editor's destructor with `setLookAndFeel (nullptr)` before the editor goes away. The spatial map already shares its own JetBrains Mono face set between all maps, so it needs nothing from you (proved by `[ui][multi]`).
 
 ## Step 6: Build and Test
@@ -571,9 +612,9 @@ worth a line in your own release notes:
   `TrajectoryEngine::kMaxObjects` are now defined as `MAX_SOURCES` (the ceilings were unified, not kept
   independent), so a doppler and trajectory slot exists for every object slot. `MAX_SPEAKERS` is unchanged. The
   project version stays 0.5.0 under the pre-1.0 rule: SC-1 is a consumer ticket, not a SpatialCore milestone phase.
-  `SpatialMapComponent::objectColours` still has 12 colours (AndrewRahman/SpatialCore#31, SC-21), so objects 13-32 draw
-  invisibly on the map (a transparent colour) until that is fixed; `objectColours` is a fixed static array and there is no
-  way to supply a palette today.
+  All 32 objects have a colour (AndrewRahman/SpatialCore#31, SC-21): `getObjectColour (index)` in
+  `<SpatialCore/UI/ObjectPalette.h>` is what the map and `ObjectPanel` use, and the first 12 colours are unchanged. The
+  palette is fixed; there is no way to supply your own today.
 
 ## What to Keep vs Replace
 

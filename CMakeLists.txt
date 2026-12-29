@@ -140,6 +140,7 @@ add_library(SpatialCore STATIC
     src/Core/AirAbsorption.cpp
     src/Core/DistanceCurves.cpp
     src/Core/SpatialMath.cpp
+    src/Core/ObjectLevelMeter.cpp
     # Binaural
     src/Binaural/HRTFDatabase.cpp
     src/Binaural/PartitionedConvolver.cpp
@@ -293,6 +294,7 @@ add_library(SpatialCoreUI STATIC
     src/UI/IOSectionComponent.cpp
     src/UI/OSCSectionComponent.cpp
     src/UI/ObjectPanel.cpp
+    src/UI/RotateAllControl.cpp
 )
 
 # UI consumes Core types (e.g. MAX_SOURCES) — see SpatialCore/include/SpatialCore/Core/Types.h.

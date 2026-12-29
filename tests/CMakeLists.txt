@@ -19,6 +19,8 @@ add_executable(SpatialCoreTests
     Core/DistanceCurveTests.cpp
     Core/SpatialMathTests.cpp
     Core/AirAbsorptionTests.cpp
+    Core/ObjectLevelMeterTests.cpp
+    Core/SceneRotationTests.cpp
     Core/CountsTests.cpp
     Core/UmbrellaTests.cpp
     Core/IssueReferenceTests.cpp
@@ -97,6 +99,9 @@ add_executable(SpatialCoreUITests
     UI/SpatialMapComponentTests.cpp
     UI/FontProvenanceTests.cpp
     UI/MultiMapTests.cpp
+    UI/ObjectLevelTests.cpp
+    UI/ObjectPaletteTests.cpp
+    UI/RotateAllTests.cpp
     UI/PresetSaveOverlayTests.cpp
     UI/UmbrellaUITests.cpp
 )
