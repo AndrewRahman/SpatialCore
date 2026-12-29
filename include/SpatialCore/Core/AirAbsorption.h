@@ -29,9 +29,11 @@ namespace spatialcore
 // prewarped at fc, so the -3 dB point is the same at every sample rate. A cutoff above
 // 0.49 x the sample rate is held there (only below 40.8 kHz).
 //
-// Motion. The cutoff follows its target through a one-pole of kSmoothingMs (OpenSpatialDelay's time
-// constant) counted in samples, and the coefficients ramp per sample, so a moving object neither
-// zippers nor depends on the host's block size.
+// Motion. The cutoff follows its target through a one-pole of kSmoothingMs counted in samples, and
+// the coefficients ramp per sample, so a moving object neither zippers nor depends on the host's
+// block size. OpenSpatialDelay 1.0 instead steps 0.2 of the way once per block, and only on blocks in
+// which the position or the toggle changed; kSmoothingMs equals that step at 256 samples / 48 kHz
+// only, so at other block sizes and rates the two glide at different speeds.
 //
 // setDistance() ignores a non-finite distance (the last one stays) and reads a negative one as 0.
 // A non-finite input sample leaves unchanged but enters the filter as 0, so it cannot stay in the
