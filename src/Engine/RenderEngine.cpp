@@ -563,6 +563,7 @@ void RenderEngine::prepare (double sampleRate, int maxBlockSize)
     {
         airFilters_[t].prepare (sampleRate);
         airFilterRunning_[t] = false;
+        airSlotUnfiltered_[t] = false;
     }
     airStageActive_ = false;
 
@@ -954,16 +955,18 @@ bool RenderEngine::dispatchRenderPath (const RenderSources& src, const RenderBlo
 // object, so a longer block is rendered in pieces, each as a block of that length would be (D-11).
 //
 // The distance is block-rate, like every other position input; the filter glides to it by samples.
-// A slot that has no filter history starts at its own distance. When the flag has just gone on, a
-// slot that is already playing glides from open instead, and when it goes off every filter glides
-// open and the stage stops: neither switch clicks.
+// Whether a slot's filter starts with a glide is decided per slot: one that was heard unfiltered in
+// the previous block glides from open, one that was silent or absent starts at its own distance. A
+// slot can be unfiltered while the stage runs, when it started during the wind-down after the flag
+// went off. While the stage is stopped nothing tracks the slots, so every slot glides when it starts.
+// When the flag goes off every filter glides open and the stage stops. Neither switch clicks.
 //==============================================================================
 bool RenderEngine::renderWithAirAbsorption (const RenderSources& sources, const RenderBlockContext& ctx,
                                              const LayoutState& layout, float* const* outChannels, int numOutCh)
 {
     const int numSamples = sources.numSamples;
     const bool enabled = ctx.engineAppliesAirAbsorption;
-    const bool glideFromOpen = ! airStageActive_ && renderedSincePrepare_;
+    const bool stageWasStopped = ! airStageActive_ && renderedSincePrepare_;
 
     bool stageNeeded = enabled;
     for (int t = 0; t < MAX_SOURCES; ++t)
@@ -973,6 +976,8 @@ bool RenderEngine::renderWithAirAbsorption (const RenderSources& sources, const 
         const bool audible = sources.monoBuffers[t] != nullptr && fade != nullptr
                              && (sources.objectLive[t] || fade[0] > 0.0f || fade[numSamples - 1] > 0.0f);
         auto& filter = airFilters_[t];
+        const bool wasUnfiltered = stageWasStopped || airSlotUnfiltered_[t];
+        airSlotUnfiltered_[t] = audible && ! enabled && ! airFilterRunning_[t];
 
         if (! audible || (! enabled && ! airFilterRunning_[t]))
         {
@@ -984,7 +989,7 @@ bool RenderEngine::renderWithAirAbsorption (const RenderSources& sources, const 
         {
             filter.reset();
             filter.setDistance (sources.objects[t].distance);
-            if (! glideFromOpen)
+            if (! wasUnfiltered)
                 filter.snapToTarget();
             airFilterRunning_[t] = true;
         }
@@ -996,6 +1001,12 @@ bool RenderEngine::renderWithAirAbsorption (const RenderSources& sources, const 
 
     // Stack copies (fixed arrays, no heap, DR-1) whose pointers advance piece by piece. No path
     // writes a channel past the 6th-order Ambisonics count.
+    //
+    // A renderer crossfade starts here, on the host block's length, so that it lasts as long as it
+    // does without the stage; the HRTF path then finds it already started.
+    if (! ctx.isStereoVariant && ctx.isBinaural && (ctx.engineSelectsHRTF || ctx.useHRTF))
+        beginRendererFadeIfSwapped (activeRendererIndex.load (std::memory_order_acquire), numSamples);
+
     RenderSources piece = sources;
     float* pieceOut[kMaxAmbiChannels] = {};
     const int numPieceCh = std::min (numOutCh, kMaxAmbiChannels);

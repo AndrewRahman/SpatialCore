@@ -246,7 +246,9 @@ struct RenderBlockContext
     // read. Distance 0 is exactly transparent. Switching the flag on or off between blocks
     // glides, so it does not click: after it goes off the filters open over about 0.25 s and
     // the stage then stops. A block longer than prepare()'s maxBlockSize is rendered in
-    // pieces while the stage runs, on every path (D-11). Defaults false: a consumer that never
+    // pieces while the stage runs, on every path (D-11). On the four paths other than direct
+    // HRTF, that block's gain and position ramps then finish within its first piece
+    // (maxBlockSize samples) instead of spanning the whole block. Defaults false: a consumer that never
     // sets it renders byte for byte as before and runs no filter.
     //--------------------------------------------------------------------------
     bool engineAppliesAirAbsorption = false;
@@ -845,10 +847,13 @@ private:
     // --- Air absorption (DIST-02, SpatialCore#5): one filter per object slot and the filtered
     //     mono signals the render paths read instead of the consumer's. Sized and reset in
     //     prepare(). airFilterRunning_: the slot was filtered in the previous block.
+    //     airSlotUnfiltered_: the stage ran, but the slot was heard unfiltered (it started while the
+    //     other filters were gliding open), so its filter must glide in if the flag returns.
     //     airStageActive_: the previous block ran the stage (flag on, or gliding open after it). ---
     AirAbsorption airFilters_[MAX_SOURCES];
     std::vector<float> airScratch_;
     bool airFilterRunning_[MAX_SOURCES] = {};
+    bool airSlotUnfiltered_[MAX_SOURCES] = {};
     bool airStageActive_ = false;
 
     // --- Gain-interpolation carry-forward state (per render path) ---
