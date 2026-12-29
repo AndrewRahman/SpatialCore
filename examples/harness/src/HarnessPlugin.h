@@ -2,7 +2,8 @@
 
 // HarnessProcessor / HarnessEditor -- the smallest plugin that drives SpatialCore the way
 // OpenSpatialDelay will. This is the copy-paste reference for that migration: the only SpatialCore
-// includes are the two umbrellas, and every opt-in facade feature is used (see processBlock).
+// includes are the two umbrellas, and every opt-in facade feature is used, all six flags of
+// RenderBlockContext included (see processBlock).
 
 #include <SpatialCore/SpatialCore.h>
 #include <SpatialCore/SpatialCoreUI.h>
@@ -79,7 +80,6 @@ private:
     int preparedBlockSize_ = 0;
     double preparedSampleRate_ = 48000.0;
     std::array<std::vector<float>, kNumObjects> monoBuffers_;
-    std::array<std::vector<float>, kNumObjects> distanceGains_;
     std::vector<float> tapFade_;
     std::array<std::vector<float>, kMaxChannels> renderBank_;
 

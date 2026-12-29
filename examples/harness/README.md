@@ -23,9 +23,11 @@ around a real submodule.
   `<SpatialCore/SpatialCoreUI.h>`, and no other SpatialCore header.
 - **Embedded HRTF data.** Profile 5 (MIT KEMAR) loads from the data embedded in the library, with no
   install step and no path.
-- **Every opt-in facade feature.** `setHRTFProfile`, `engineSelectsHRTF`, `engineFadesFormatSwitch`,
-  `setAlgorithmIndex` and `getBlockLayout()`, alongside `engineComputesGains` and
-  `engineDerivesDispatch`.
+- **Every opt-in facade feature.** `setHRTFProfile`, `setAlgorithmIndex` and `getBlockLayout()`, and
+  all six opt-in flags: `engineComputesGains`, `engineDerivesDispatch`, `engineSelectsHRTF`,
+  `engineFadesFormatSwitch`, `engineComputesDistance` and `engineAppliesAirAbsorption`. The last one
+  changes the sound; a real plugin puts it behind a user control. The sound check proves these render
+  finite, audible output, not that the curve or the filter is right: SpatialCore's own tests do that.
 - **A warning-clean Release build.** Zero compiler warnings in the harness's own sources and in
   SpatialCore's sources and public headers, with JUCE's recommended warning flags on the harness
   targets as OpenSpatialDelay uses them. The script fails (exit 4) otherwise. Warnings inside JUCE and

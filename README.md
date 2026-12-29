@@ -252,7 +252,7 @@ Run it with no arguments for the interactive app. It shows all 32 object slots, 
 
 ### Consumer harness
 
-`examples/harness/` is a throwaway plugin that consumes SpatialCore the way OpenSpatialDelay does: through a real git submodule of this repository, fetched from GitHub at a pushed commit. It links both `SpatialCore` and `SpatialCoreUI`, includes both umbrella headers, uses the embedded HRTF data, switches on every opt-in `RenderEngine` feature, and ends with a headless sound check of every output format. The commit must be pushed first, because the harness never reads the local source folder:
+`examples/harness/` is a throwaway plugin that consumes SpatialCore the way OpenSpatialDelay does: through a real git submodule of this repository, fetched from GitHub at a pushed commit. It links both `SpatialCore` and `SpatialCoreUI`, includes both umbrella headers, uses the embedded HRTF data, switches on every opt-in `RenderEngine` feature (all six `engine...` flags of `RenderBlockContext`), and ends with a headless sound check of every output format. The commit must be pushed first, because the harness never reads the local source folder:
 
 ```bash
 git push origin HEAD
