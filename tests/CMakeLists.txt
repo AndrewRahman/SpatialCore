@@ -18,6 +18,7 @@ add_executable(SpatialCoreTests
     Trajectory/DopplerTests.cpp
     Core/DistanceCurveTests.cpp
     Core/SpatialMathTests.cpp
+    Core/AirAbsorptionTests.cpp
     Core/CountsTests.cpp
     Core/UmbrellaTests.cpp
     Core/IssueReferenceTests.cpp
@@ -40,6 +41,7 @@ add_executable(SpatialCoreTests
     Engine/ProfileSwitchTests.cpp
     Engine/DistanceCurveRenderTests.cpp
     Engine/ControlRouteTests.cpp
+    Engine/AirAbsorptionEngineTests.cpp
     Engine/RealtimeSafetyTests.cpp
     Engine/MultiInstanceTests.cpp
     Engine/AmbisonicsRenderDirectionTests.cpp
