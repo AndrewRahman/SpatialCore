@@ -230,19 +230,22 @@ spatialcore::DopplerResampler resampler;
 
 // prepareToPlay
 resampler.prepare (sampleRate, maxBlock);
-velocity.resetAll();
+for (int obj = 0; obj < numObjects; ++obj)
+    velocity.reset (obj, azRad[obj], elRad[obj], distance[obj]);   // each object's current position
 setLatencySamples (resampler.getLatencySamples());   // plus your own latency
 
 // processBlock, for every object, before engine.renderBlock (sources, ctx, ...)
-velocity.update (obj, azRad, elRad, distance, dopplerAmount, (float) numSamples / (float) sampleRate);
+velocity.update (obj, azRad[obj], elRad[obj], distance[obj], dopplerAmount, (float) numSamples / (float) sampleRate);
 velocity.smooth (obj);
 resampler.process (obj, mono[obj], mono[obj], numSamples, velocity.getSmoothedSemitones (obj));
 sources.monoBuffers[obj] = mono[obj];
 ```
 
+- **Start each object at its own position.** `velocity.resetAll()` puts every object at azimuth 0, elevation 0, distance 0.5, so the first `update` sees a jump from there to the real position. In a test that gave a 0.14 semitone blip and left the delay up to 71 samples off for 1.9 s. Call `velocity.reset (obj, ...)` with the current position instead, as above.
 - **It is a moving delay,** the same law as OpenSpatialDelay's doppler: the delay changes by `1 - 2^(semitones / 12)` samples per sample, and the semitones move in a straight line across each block.
 - **Latency is fixed** at 40 ms plus 12 samples (1932 samples at 48 kHz). With 0 semitones a resting object comes out as a bit-exact copy that late. Run every object through the stage, with `dopplerAmount` 0 for the ones without doppler, and delay any dry path to match. Do not switch the stage in and out while audio plays, because that moves the object by 40 ms.
-- **The delay stays bounded.** 40 ms each way covers the sound travel time over `DopplerVelocity`'s whole range (12.5 m). The delay also glides back to the nominal latency, at most 1.8 cents off pitch, which takes up to 40 s after a long move. When a shift lasts longer than the line can follow, the stage crossfades back to the centre over 10 ms and keeps the pitch. In a 5 minute test an orbit at 0.3 turns a second never needed that, one at 1 turn a second needed it twice, and one at 5 turns a second 32 times.
+- **Movement leads the sound by about 40 ms.** After the host compensates the latency, a new position or shift is applied to audio that entered the stage 40 ms earlier, so automated movement runs about 40 ms ahead of the sound; if you need exact sync, delay the positions by `getLatencySamples()` too.
+- **The delay stays bounded.** 40 ms each way covers the sound travel time over `DopplerVelocity`'s whole range (12.5 m). The delay also glides back to the nominal latency, at most 1.8 cents off pitch, which takes up to 40 s after a long move. When a shift lasts longer than the line can follow, the stage crossfades back to the centre over 10 ms and keeps the pitch. In a 5 minute test with 512-sample blocks at 48 kHz, an orbit at 0.3 turns a second never needed that, one at 1 turn a second needed it twice, and one at 5 turns a second 32 times. These counts hold only for that block size and rate: smaller blocks re-centre more often (64-sample blocks: 4 times at 1 turn a second and 107 times at 5).
 - **Quality:** a 24-tap windowed sinc. At a 48 kHz sample rate the measured peak error against an ideal delay of a full-scale sine is -85 dB or better at six frequencies from 100 Hz to 18 kHz, and -37 dB at 20 kHz. Shifting up does not filter first, so content above Nyquist divided by the ratio aliases.
 - **Values are contained.** Shifts are clamped to 12 semitones either way, and a non-finite shift means none. Still clamp an OSC `/doppler` amount to your parameter's range before you pass it to `update`.
 - **Give `DopplerVelocity` a position that moves on every block.** A position that only changes on a 60 Hz timer looks like short bursts of speed at small block sizes. Smooth it at block rate first, as `examples/demo/DemoComponent.cpp` does.
