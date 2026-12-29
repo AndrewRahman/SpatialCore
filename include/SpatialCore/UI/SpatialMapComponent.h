@@ -52,6 +52,10 @@ public:
         setObjectActivityLevel. */
     void setLevelMeter (const ObjectLevelMeter* meter) { levelMeter = meter; repaint(); }
 
+    /** The metre label of a ring at this normalised distance, for example "2.5 m" or "10 m"
+        (distanceToMetres, SpatialCore#16). At most one decimal, none for a whole number. */
+    static juce::String metresLabel (float distance);
+
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;

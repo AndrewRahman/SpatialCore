@@ -15,9 +15,9 @@ namespace spatialcore
 //     fc(d) = clamp (20000 * exp (-3.1 * d^2), 500, 20000) Hz
 //     d = 0.25: 16.5 kHz   0.5: 9.2 kHz   0.75: 3.5 kHz   1: 901 Hz   from about 1.09: 500 Hz
 // It is a perceptual mapping, not a simulation, and it converts nothing to metres. On the library's
-// metre scale (10 m at distance 1, DopplerVelocity.cpp) real air is far gentler: ISO 9613-1 at 20 C
-// and 50 % humidity gives about 1 dB of loss at 8 kHz over 10 m. The -3 dB points above would need
-// paths of about 8 m, 22 m, 130 m and 700 m.
+// metre scale (distanceToMetres() in Core/SpatialMath.h: 10 m at distance 1) real air is far
+// gentler: ISO 9613-1 at 20 C and 50 % humidity gives about 1 dB of loss at 8 kHz over 10 m. The
+// -3 dB points above would need paths of about 8 m, 22 m, 130 m and 700 m.
 //
 // Filter. A second-order Butterworth low-pass at fc, OpenSpatialDelay's filter, with one addition:
 // OpenSpatialDelay still low-passes at 20 kHz when d = 0, whereas here the filter opens into a

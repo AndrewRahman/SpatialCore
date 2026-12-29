@@ -1,4 +1,5 @@
 #include <SpatialCore/Trajectory/DopplerVelocity.h>
+#include <SpatialCore/Core/SpatialMath.h>
 #include <juce_core/juce_core.h>
 #include "../Core/FloatSemanticsGuard.h"   // WR-04: no fast-math in this TU
 
@@ -18,9 +19,9 @@ void DopplerVelocity::update (int objectIndex, float azRad, float elRad, float d
     {
         if (posChanged_[objectIndex])
         {
-            // Convert to Cartesian (physical scale: 0..10m)
-            float physDist     = dist * 10.0f;
-            float prevPhysDist = prevDist_[objectIndex] * 10.0f;
+            // Convert to Cartesian, in metres
+            float physDist     = distanceToMetres (dist);
+            float prevPhysDist = distanceToMetres (prevDist_[objectIndex]);
 
             float cx = physDist     * std::cos (elRad) * std::sin (azRad);
             float cy = physDist     * std::cos (elRad) * std::cos (azRad);

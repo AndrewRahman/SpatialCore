@@ -195,6 +195,10 @@ Then, outside the audio thread, call `engine.setHRTFProfile (n)` to change the H
 
 The worked example of this whole set is `examples/harness/src/HarnessPlugin.cpp`, with a short comment on why each call is there. `examples/harness/` builds in CI in a manual run (CI has only a `workflow_dispatch` trigger since PR #46, 2026-10-25), from a real submodule of the GitHub remote.
 
+### Distance and metres
+
+Distance is always the normalised value 0..1: 0 at the listener, 1 at the edge of the map (SpatialCore#16). For doppler and for the map's ring labels, 1.0 means 10 m, so the rings read 2.5 m, 5 m, 7.5 m and 10 m. Convert with `spatialcore::distanceToMetres (distance)` wherever you show metres, and keep your parameter 0..1. The attenuation curves and air absorption are functions of the 0..1 value, not of metres, so they do not follow the physical laws for a 10 m path.
+
 ### Distance curves
 
 With `ctx.engineComputesDistance = true` the engine turns each object's distance into its gain (DIST-01, SpatialCore#4). Pick the curve per object, on any block:

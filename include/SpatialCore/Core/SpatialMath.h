@@ -13,6 +13,14 @@ namespace spatialcore
 inline constexpr float degToRad (float deg) { return deg * juce::MathConstants<float>::pi / 180.0f; }
 
 //==============================================================================
+// Distance in metres (SpatialCore#16). Every distance in the library is normalised: 0 at the
+// listener, 1 at the edge of the map. 1.0 stands for 10 m. DopplerVelocity and the map's ring
+// labels use this scale; the attenuation curves and AirAbsorption are functions of the 0..1 value.
+//==============================================================================
+inline constexpr float kMetresPerUnitDistance = 10.0f;
+inline float distanceToMetres (float distance) noexcept { return distance * kMetresPerUnitDistance; }
+
+//==============================================================================
 // Cartesian->Polar conversion per ITU-R BS.2127-0
 // Converts ADM-OSC Cartesian (x,y,z) to polar (azimuth, elevation, distance)
 //==============================================================================

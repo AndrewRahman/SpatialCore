@@ -184,6 +184,16 @@ TEST_CASE ("Map pixels: elevation opacity", "[ui][map][pixels]")
     CHECK ((float) rgbSum (below) < 0.6f * (float) rgbSum (above));
 }
 
+TEST_CASE ("Map labels: a ring's metres are distanceToMetres of its distance", "[ui][map]")
+{
+    // The four rings, drawn at these distances (pinned by the pixel test below).
+    CHECK (SpatialMapComponent::metresLabel (0.25f) == "2.5 m");
+    CHECK (SpatialMapComponent::metresLabel (0.5f) == "5 m");
+    CHECK (SpatialMapComponent::metresLabel (0.75f) == "7.5 m");
+    CHECK (SpatialMapComponent::metresLabel (1.0f) == "10 m");
+    CHECK (SpatialMapComponent::metresLabel (0.0f) == "0 m");
+}
+
 TEST_CASE ("Map pixels: distance rings and dot radius", "[ui][map][pixels]")
 {
     MapFixture f;

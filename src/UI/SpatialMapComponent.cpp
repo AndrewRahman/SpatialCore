@@ -1,5 +1,6 @@
 #include <SpatialCore/UI/SpatialMapComponent.h>
 #include <SpatialCore/UI/ObjectPalette.h>
+#include <SpatialCore/Core/SpatialMath.h>
 #include "SpatialCoreUIFontData.h"
 #include <atomic>
 #include <cmath>
@@ -93,6 +94,12 @@ void SpatialMapComponent::generateStars()
 
         stars.push_back (s);
     }
+}
+
+juce::String SpatialMapComponent::metresLabel (float distance)
+{
+    const int tenths = juce::roundToInt (distanceToMetres (distance) * 10.0f);
+    return (tenths % 10 == 0 ? juce::String (tenths / 10) : juce::String ((float) tenths / 10.0f, 1)) + " m";
 }
 
 juce::Point<float> SpatialMapComponent::spatialToPixel (float azimuthDeg, float dist) const
@@ -302,7 +309,8 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         g.drawEllipse (cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f, 0.7f);
     }
 
-    // Ring labels: distance values at 30° (lower-right), meter values at 210° (upper-left)
+    // Ring labels: distance values at 30° (lower-right), metres at 210° (upper-left). The radius is
+    // linear in distance (spatialToPixel), so the ring at r is at distance r.
     g.setColour (textEtched.withAlpha (0.45f));
     g.setFont (makeFont (monoFaces_->regular, 9.0f));
     for (int ri = 1; ri <= 4; ++ri)
@@ -317,12 +325,11 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         g.drawText (juce::String (r, 2), juce::roundToInt (lx), juce::roundToInt (ly), 28, 10,
                     juce::Justification::centredLeft);
 
-        // Meter values at 210° (upper-left from center)
+        // Metres at 210° (upper-left from center)
         float ulAngle = juce::MathConstants<float>::pi * 7.0f / 6.0f;  // 210° in screen coords
-        float mx = cx + std::cos (ulAngle) * ringR - 30.0f;
+        float mx = cx + std::cos (ulAngle) * ringR - 36.0f;
         float my = cy + std::sin (ulAngle) * ringR - 12.0f;
-        int meters = juce::roundToInt (r * r * 20.0f);
-        g.drawText (juce::String (meters) + "m", juce::roundToInt (mx), juce::roundToInt (my), 28, 10,
+        g.drawText (metresLabel (r), juce::roundToInt (mx), juce::roundToInt (my), 34, 10,
                     juce::Justification::centredRight);
     }
 

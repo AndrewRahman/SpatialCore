@@ -144,3 +144,11 @@ TEST_CASE ("distanceAttenuation: monotonically decreasing with distance", "[spat
     CHECK (g0 > g1);
     CHECK (g1 > g2);
 }
+
+TEST_CASE ("distanceToMetres: distance 1.0 is 10 m", "[spatialmath][distance]")
+{
+    CHECK (distanceToMetres (0.0f) == 0.0f);
+    CHECK (distanceToMetres (0.5f) == 5.0f);
+    CHECK (distanceToMetres (1.0f) == 10.0f);
+    CHECK (kMetresPerUnitDistance == 10.0f);
+}
