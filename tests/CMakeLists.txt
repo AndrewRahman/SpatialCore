@@ -45,6 +45,7 @@ add_executable(SpatialCoreTests
     Engine/DistanceCurveRenderTests.cpp
     Engine/ControlRouteTests.cpp
     Engine/AirAbsorptionEngineTests.cpp
+    Engine/DistanceAirCombinedTests.cpp
     Engine/RealtimeSafetyTests.cpp
     Engine/MultiInstanceTests.cpp
     Engine/AmbisonicsRenderDirectionTests.cpp
