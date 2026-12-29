@@ -13,6 +13,7 @@
 #include <SpatialCore/Core/BinauralGains.h>
 #include <SpatialCore/Core/SpatialMath.h>
 #include <SpatialCore/Core/SceneRotation.h>
+#include <SpatialCore/Core/ObjectLevelMeter.h>
 #include <SpatialCore/Core/SimpleBinauralCues.h>
 
 // Algorithms

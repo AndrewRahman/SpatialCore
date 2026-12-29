@@ -55,7 +55,7 @@ SpatialCore takes audio objects with 3D positions (azimuth, elevation, distance)
 - Forward/reverse direction per object
 
 ### Shared UI Components
-- **SpatialMapComponent** — 2D top-down spatial map with object dragging, distance rings, elevation opacity encoding, trajectory glow trails
+- **SpatialMapComponent** — 2D top-down spatial map with object dragging, distance rings, elevation opacity encoding, trajectory glow trails, and optional per-object level rings (`setLevelMeter`)
 - **ObjectPalette** — One fixed colour per object slot (32), used by the map, the object panel and consumers (`getObjectColour (index)`)
 - **ObjectPanel** — Object tabs plus the azimuth, elevation, distance and trajectory controls; the tabs wrap into rows when 32 do not fit in one
 - **RotateAllControl** — One knob that turns every object about the listener and keeps their relative positions; it reports the angle and the consumer applies it with `SceneRotationGesture` (`Core/SceneRotation.h`)
@@ -65,6 +65,7 @@ SpatialCore takes audio objects with 3D positions (azimuth, elevation, distance)
 - **StyledButton** — Centered-text button
 
 ### Utility DSP
+- `ObjectLevelMeter` — Lock-free per-object RMS levels from the audio thread to the UI
 - `softClip()` — Soft saturation for delay input and feedback
 - `outputLimiter()` — +2 dB (1.2589) tanh soft ceiling: `1.2589f * tanh(x / 1.2589f)`
 

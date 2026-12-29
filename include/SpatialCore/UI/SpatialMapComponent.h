@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <SpatialCore/Core/Types.h>
+#include <SpatialCore/Core/ObjectLevelMeter.h>
 #include <SpatialCore/Trajectory/TrajectoryEngine.h>
 #include <array>
 #include <vector>
@@ -41,6 +42,14 @@ public:
         the pointer (matches OpenSpatialDelayProcessor* lifetime pattern this
         replaces — set once at construction, lives for the app's lifetime). */
     void setTrajectoryEngine (const TrajectoryEngine* engine) { trajectoryEngine = engine; }
+
+    /** Draws each enabled object's level as a glow and a ring around its dot: larger and brighter
+        when louder, nothing at or below -60 dBFS (UI-04, SpatialCore#7). The audio thread writes
+        the meter and paint() reads it, so repaint on a timer. Optional: with no meter (the
+        default) the map looks as it always did. Owned by the caller, normally the processor, and
+        must outlive the map; pass nullptr to turn the display off. Independent of
+        setObjectActivityLevel. */
+    void setLevelMeter (const ObjectLevelMeter* meter) { levelMeter = meter; repaint(); }
 
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
@@ -161,6 +170,7 @@ private:
     bool labelAllEnabledForScreenshot = false;  // issue Spatial-Media-Lab/OpenSpatialDelay#168 round 2: elevation-map mode
     bool drawFullTrajectoryForScreenshot = false;  // issue Spatial-Media-Lab/OpenSpatialDelay#168 round 3: hero screenshot
     const TrajectoryEngine* trajectoryEngine = nullptr;  // for Random trail look-ahead
+    const ObjectLevelMeter* levelMeter = nullptr;        // per-object levels, read in paint()
 
     juce::ListenerList<Listener> listeners;
 
@@ -168,6 +178,7 @@ private:
     juce::Point<float> spatialToPixel (float azimuthDeg, float distance) const;
     std::pair<float, float> pixelToSpatial (juce::Point<float> pixel) const;
     int findObjectAt (juce::Point<float> pos) const;
+    float dotSizeFor (int index) const;  // diameter in px: selection and elevation
 
     // v0.7: Star field — deterministic twinkling dots
     struct Star { float x, y, phase, speed, size; juce::Colour colour; };

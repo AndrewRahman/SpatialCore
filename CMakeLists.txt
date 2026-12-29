@@ -138,6 +138,7 @@ add_library(SpatialCore STATIC
     src/Algorithms/ConstantPowerAlgorithm.cpp
     # Core
     src/Core/SpatialMath.cpp
+    src/Core/ObjectLevelMeter.cpp
     # Binaural
     src/Binaural/HRTFDatabase.cpp
     src/Binaural/PartitionedConvolver.cpp

@@ -73,7 +73,7 @@ target_compile_definitions(SpatialCoreTests PRIVATE
 
 # Test-only allocation and lock trap (Phase 5, RTSF-05). It counts every malloc, free and pthread
 # lock made on the one thread a test arms, so a test can prove RenderEngine::renderBlock allocates
-# and locks nothing. It is built from tests/ and linked into SpatialCoreTests only, never into
+# and locks nothing. It is built from tests/ and linked into the test executables only, never into
 # SpatialCore or SpatialCoreUI. It is left out under a sanitizer, whose allocator blinds the
 # libmalloc logger the trap reads (RESEARCH Pitfall 2); without it every trap case SKIPs.
 if (APPLE AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
@@ -93,6 +93,7 @@ add_executable(SpatialCoreUITests
     UI/SpatialMapComponentTests.cpp
     UI/FontProvenanceTests.cpp
     UI/MultiMapTests.cpp
+    UI/ObjectLevelTests.cpp
     UI/ObjectPaletteTests.cpp
     UI/RotateAllTests.cpp
     UI/PresetSaveOverlayTests.cpp
@@ -105,6 +106,12 @@ target_link_libraries(SpatialCoreUITests
         SpatialCoreUI
         SpatialCore
 )
+
+# The level meter's audio-thread calls are tested under the same allocation and lock trap.
+if (TARGET SpatialCoreRTGuard)
+    target_link_libraries(SpatialCoreUITests PRIVATE SpatialCoreRTGuard)
+    target_compile_definitions(SpatialCoreUITests PRIVATE SPATIALCORE_RT_GUARD=1)
+endif()
 
 target_compile_definitions(SpatialCoreUITests PRIVATE
     JUCE_UNIT_TESTS=1

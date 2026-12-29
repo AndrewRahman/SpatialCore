@@ -122,6 +122,14 @@ std::pair<float, float> SpatialMapComponent::pixelToSpatial (juce::Point<float> 
     return { azDeg, dist };
 }
 
+float SpatialMapComponent::dotSizeFor (int index) const
+{
+    float z = std::sin (juce::degreesToRadians (objects[(size_t)index].elevationDeg));  // -1..+1
+    float baseDiam = (index == selectedObject) ? 18.0f : 14.0f;
+    float elevScale = (z >= 0.0f) ? 5.0f : 3.0f;  // asymmetric: +5px up, -3px down
+    return baseDiam + elevScale * z;
+}
+
 int SpatialMapComponent::findObjectAt (juce::Point<float> pos) const
 {
     // Issue Spatial-Media-Lab/OpenSpatialDelay#98: Check selected tap first (it renders on top)
@@ -131,12 +139,7 @@ int SpatialMapComponent::findObjectAt (juce::Point<float> pos) const
         auto p = spatialToPixel (objects[(size_t)i].azimuthDeg, objects[(size_t)i].distance);
 
         // Variable hit radius based on elevation-dependent dot size
-        float elDeg = objects[(size_t)i].elevationDeg;
-        float z = std::sin (juce::degreesToRadians (elDeg));
-        float baseDiam = (i == selectedObject) ? 18.0f : 14.0f;
-        float elevScale = (z >= 0.0f) ? 5.0f : 3.0f;  // asymmetric: bigger up, gentler down
-        float currentDotSize = baseDiam + elevScale * z;
-        float hitRadius = std::max (currentDotSize * 0.5f + 2.0f, 10.0f);
+        float hitRadius = std::max (dotSizeFor (i) * 0.5f + 2.0f, 10.0f);
 
         return p.getDistanceFrom (pos) < hitRadius;
     };
@@ -461,6 +464,27 @@ void SpatialMapComponent::paint (juce::Graphics& g)
     if (selectedObject >= 0 && selectedObject < numObjects_)
         drawOrder.push_back (selectedObject);
 
+    // Object levels, under every dot so a loud object never covers its neighbours (SpatialCore#7)
+    if (levelMeter != nullptr)
+    {
+        for (int i : drawOrder)
+        {
+            const auto& o = objects[(size_t)i];
+            const float level = ObjectLevelMeter::toDisplayRange (levelMeter->getLevel (i));
+            if (! o.enabled || level <= 0.0f) continue;
+
+            auto pos = spatialToPixel (o.azimuthDeg, o.distance);
+            pos = { std::round (pos.x), std::round (pos.y) };
+            // Starts just outside the dot, or outside the selection halo.
+            const float ringR = dotSizeFor (i) * 0.5f + (i == selectedObject ? 5.0f : 3.0f) + 15.0f * level;
+
+            g.setColour (objectColours[i].withAlpha (0.08f + 0.27f * level));
+            g.fillEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f);
+            g.setColour (objectColours[i].withAlpha (0.25f + 0.65f * level));
+            g.drawEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f, 1.0f + level);
+        }
+    }
+
     for (int i : drawOrder)
     {
         if (! objects[(size_t)i].enabled) continue;
@@ -473,11 +497,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         // (no stems — matches IEM StereoEncoder / Nuendo / Pro Tools industry standard)
         float elDeg = objects[(size_t)i].elevationDeg;
         bool isAbove = (elDeg >= 0.0f);
-        float z = std::sin (juce::degreesToRadians (elDeg));  // -1..+1
-
-        float baseDiam = (i == selectedObject) ? 18.0f : 14.0f;
-        float elevScale = (z >= 0.0f) ? 5.0f : 3.0f;  // asymmetric: +5px up, -3px down
-        float dotSize = baseDiam + elevScale * z;
+        float dotSize = dotSizeFor (i);
         float half = dotSize * 0.5f;
 
         // 1. Selection halo (scales with dot, alpha adapts by hemisphere)

@@ -244,6 +244,21 @@ rotateAll.onDragEnded = [this] {
 
 Always rotate from the captured azimuths, as above. Adding each small step to the current value lets a parameter with a coarse step round every time, and the objects drift apart. Call `setRotation(0)` after loading a preset, because the knob shows only what the user has turned.
 
+**Show object levels on the map (`ObjectLevelMeter`, SpatialCore#7).** The processor owns the meter, the audio thread feeds it, and the map draws a ring around each object that grows with its level. An object at or below -60 dBFS gets no ring:
+
+```cpp
+spatialcore::ObjectLevelMeter levelMeter;             // processor member
+
+levelMeter.prepare(sampleRate);                       // prepareToPlay
+levelMeter.process(i, objectBuffer, numSamples);      // processBlock, every object, every block;
+                                                      // nullptr for an object that is off
+levelMeter.reset();                                   // releaseResources
+
+spatialMap.setLevelMeter(&processor.levelMeter);      // editor constructor
+```
+
+`process` and `setLevel` take no lock and allocate nothing. If you already measure a level, store it with `setLevel(i, rms)` instead of calling `process`. Meter the signal you want shown: the object's input shows what is playing, and the signal after distance gain shows what is heard. The map reads the meter when it paints, so repaint it on your UI timer. If a host stops calling `processBlock` without `releaseResources`, the last levels stay on screen. A map with no meter looks as it did before.
+
 **Share one `SMLLookAndFeel` across editors.** An `SMLLookAndFeel` loads its seven typefaces when it is constructed, so a look-and-feel created per editor repeats that work for every open editor window (the per-instance duplication behind `Spatial-Media-Lab/OpenSpatialDelay#131`). Create one, for example as a member of the processor or in a shared pointer, and have each editor call `setLookAndFeel` with it; clear it in the editor's destructor with `setLookAndFeel (nullptr)` before the editor goes away. The spatial map already shares its own JetBrains Mono face set between all maps, so it needs nothing from you (proved by `[ui][multi]`).
 
 ## Step 6: Build and Test
