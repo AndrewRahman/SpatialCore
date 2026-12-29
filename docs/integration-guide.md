@@ -408,7 +408,7 @@ paths). A consumer that decodes the stream itself applies any weighting on its d
 - **VBIP is the textbook law** (Pernaux, Boussard & Jot, DAFx-98): the VBAP gains are raised to
   exponent 1/2 and renormalised to unit power, which aims the energy vector at the source. It is
   wider than VBAP between speakers. It is single-band: the paper's VBIP half (above 700 Hz) applies
-  at all frequencies, and dual-band VBAP/VBIP is tracked in AndrewRahman/SpatialCore#20.
+  at all frequencies, and dual-band VBAP/VBIP is not planned (AndrewRahman/SpatialCore#20).
 - **Below the horizon on height layouts** (no shipped layout has speakers below ear level), VBAP,
   VBIP and MDAP use the ITU-R BS.2127 (EAR) lower-hemisphere construction: a virtual speaker at -30
   degrees under each ear-level speaker plus a virtual nadir, downmixed onto the ear-level speakers

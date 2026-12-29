@@ -14,8 +14,8 @@ namespace spatialcore
 // than VBAP between speakers.
 //
 // Single band: the paper pairs VBAP below 700 Hz with VBIP above 700 Hz;
-// SpatialCore applies the VBIP half at all frequencies (D-15, tracked in
-// AndrewRahman/SpatialCore#20). Below the horizon on height layouts the
+// SpatialCore applies the VBIP half at all frequencies (D-15; dual-band
+// is not planned, AndrewRahman/SpatialCore#20). Below the horizon on height layouts the
 // transform acts on the EAR-downmixed VBAP vector (D-04).
 //==============================================================================
 void VBIPAlgorithm::computeGains (const SourcePosition& source, const LayoutContext& ctx,

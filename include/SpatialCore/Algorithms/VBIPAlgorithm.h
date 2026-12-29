@@ -15,8 +15,8 @@ namespace spatialcore
     Single band: the paper pairs VBAP below 700 Hz with VBIP above 700 Hz.
     SpatialCore implements only the VBIP half, at all frequencies, because a
     per-object crossover cannot be expressed through the frozen computeGains
-    interface (DR-2/DR-7). Dual-band VBAP/VBIP is tracked in
-    AndrewRahman/SpatialCore#20 (D-15).
+    interface (DR-2/DR-7). Dual-band VBAP/VBIP is not planned
+    (D-15, AndrewRahman/SpatialCore#20).
 
     Below the horizon on height layouts the transform operates on the
     EAR-downmixed VBAP vector (D-04), a defined extension of the paper. */
