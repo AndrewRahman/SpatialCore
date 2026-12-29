@@ -76,6 +76,17 @@ logging. It is opt-in, so a consumer that does not set it renders byte-for-byte 
 before. A consumer that wants the fade should also avoid republishing the format that is
 already active (each publish costs a dip).
 
+`RenderBlockContext::engineAppliesAirAbsorption` (default `false`, DIST-02, SpatialCore#5) runs one
+`AirAbsorption` filter (`Core/AirAbsorption.h`) per object slot ahead of the render path, so an object
+loses high frequencies as `objects[t].distance` (normalised, not metres) grows. The curve is
+OpenSpatialDelay's (`fc = 20000 * exp (-3.1 d^2)`, clamped to 500 Hz, second-order Butterworth), except
+that it opens to exactly transparent at distance 0. The filtered signal goes to engine-owned scratch,
+the consumer's buffers are only read, and every path hears each object filtered once. The cutoff glide
+is counted in samples (time constant 23.9 ms), and switching the flag on or off glides too: the stage
+stops about 0.25 s after the flag goes off. While the stage runs, an oversized block is rendered in
+pieces on every path, not only the HRTF one (D-11). With the flag never set the output is byte for byte
+as before.
+
 `RenderBlockContext::engineDerivesDispatch` (default `false`, SC-16) is the opt-in flag
 that lets `RenderEngine` derive its own dispatch from the layout it renders against.
 `renderBlock()` acquires the engine's layout once per block; when the flag is set it

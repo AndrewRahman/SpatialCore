@@ -11,6 +11,7 @@
 
 #include <SpatialCore/Core/Types.h>
 #include <SpatialCore/Core/SimpleBinauralCues.h>
+#include <SpatialCore/Core/AirAbsorption.h>
 #include <SpatialCore/Engine/TripleBufferIndex.h>
 #include <SpatialCore/Algorithms/AllAlgorithms.h>
 #include <SpatialCore/Binaural/HRTFDatabase.h>
@@ -236,6 +237,19 @@ struct RenderBlockContext
     // that now waits for one IR length of samples (see docs/integration-guide.md, "Fades and
     // warm-up are timed in samples"). The flag itself is additive, not a major bump.
     bool engineSelectsHRTF = false;
+
+    //--------------------------------------------------------------------------
+    // DIST-02, SpatialCore#5: when true, each object's mono signal passes through its own
+    // AirAbsorption filter (Core/AirAbsorption.h) before the render path, so its high
+    // frequencies roll off as objects[t].distance grows. It runs once per object, ahead of
+    // the distance gain and the tap fade, on all five paths; the consumer's buffers are only
+    // read. Distance 0 is exactly transparent. Switching the flag on or off between blocks
+    // glides, so it does not click: after it goes off the filters open over about 0.25 s and
+    // the stage then stops. A block longer than prepare()'s maxBlockSize is rendered in
+    // pieces while the stage runs, on every path (D-11). Defaults false: a consumer that never
+    // sets it renders byte for byte as before and runs no filter.
+    //--------------------------------------------------------------------------
+    bool engineAppliesAirAbsorption = false;
 };
 
 //==============================================================================
@@ -661,6 +675,15 @@ private:
                                   const LayoutState& layout,
                                   float* const* outChannels, int numOutCh);
 
+    // The 5-branch dispatch of renderBlock() (D-09). Returns true when the Woodworth path ran.
+    bool dispatchRenderPath (const RenderSources& sources, const RenderBlockContext& ctx, const LayoutState& layout,
+                              float* const* outChannels, int numOutCh);
+
+    // DIST-02, SpatialCore#5: dispatchRenderPath() behind the per-object air-absorption filters,
+    // in pieces of at most preparedMaxBlock_ samples (the size of airScratch_, D-11).
+    bool renderWithAirAbsorption (const RenderSources& sources, const RenderBlockContext& ctx, const LayoutState& layout,
+                                   float* const* outChannels, int numOutCh);
+
     void activateLayout (OutputFormat format);
 
     // INTG-02: true when this block renders a gain-reading path on gains the consumer never
@@ -818,6 +841,15 @@ private:
 
     void designSimpleCueBank (double sampleRate);
     void resetSimpleCueState();
+
+    // --- Air absorption (DIST-02, SpatialCore#5): one filter per object slot and the filtered
+    //     mono signals the render paths read instead of the consumer's. Sized and reset in
+    //     prepare(). airFilterRunning_: the slot was filtered in the previous block.
+    //     airStageActive_: the previous block ran the stage (flag on, or gliding open after it). ---
+    AirAbsorption airFilters_[MAX_SOURCES];
+    std::vector<float> airScratch_;
+    bool airFilterRunning_[MAX_SOURCES] = {};
+    bool airStageActive_ = false;
 
     // --- Gain-interpolation carry-forward state (per render path) ---
     // THE highest-risk field in this entire engine: dropping this

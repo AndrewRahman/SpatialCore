@@ -178,6 +178,14 @@ Then, outside the audio thread, call `engine.setHRTFProfile (n)` to change the H
 - `engineFadesFormatSwitch`: an output-format switch is click-free (SC-20).
 - `getBlockLayout()`: the channel map you choose is the one of the layout the block really rendered, so it stays paired with the samples (SC-17).
 
+**Optional: air absorption.** `ctx.engineAppliesAirAbsorption = true` (SpatialCore#5) makes each object lose high frequencies as it moves away. It changes the sound rather than the wiring, so it belongs behind a user control, not in the set above.
+
+- It reads `objects[t].distance`, the library's normalised 0..1 distance (not metres), and works on every output format. It does not change the distance gain: you still supply `distGainPerSample`.
+- The low-pass sits at 16.5 kHz at distance 0.25, 9.2 kHz at 0.5, 3.5 kHz at 0.75 and 901 Hz at 1, and stops at 500 Hz. This is OpenSpatialDelay's curve and filter. The one difference is that distance 0 is exactly transparent here, with a gentler rolloff up to a distance of about 0.27, where OpenSpatialDelay keeps a 20 kHz low-pass.
+- The engine filters a copy: your mono buffers are only read. Do not also filter them yourself, or the loss is applied twice.
+- Moving an object, and switching the flag on or off between blocks, glides without a click. After the flag goes off the filters open over about 0.25 s, and then the stage stops.
+- A plugin that never sets it renders byte for byte as before.
+
 **Choose one mode for gains.** Either (A) the engine computes them (`engineComputesGains = true`, recommended), or (B) you supply them yourself on every block, for every active object, in the array of the path you render: `objChannelGains` for discrete surround, `objGains` for the Simple binaural path, and `objGainL`, `objGainR` and `stereoMode` for the stereo variants. Every flag above defaults to `false`, so a plugin that sets none of them renders exactly as it did before.
 
 **If you choose (B),** a block on which every active object's gains on the rendered path are exactly zero is counted by `engine.getUnsuppliedGainsBlockCount()`, and the first one asserts in a Debug build. In Release it is only counted and plays what you supplied, which is silence: the engine never fills gains in for you. The direct-binaural HRTF path, the Ambisonics formats and a block with no active object are never counted. Assert in your plugin's own tests that the count is 0 after you render your real configurations; that is how the mistake behind SpatialCore#14 (gains neither computed nor supplied, so silence) gets caught.
