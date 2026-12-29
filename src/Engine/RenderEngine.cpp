@@ -739,7 +739,8 @@ void RenderEngine::renderBlock (const RenderSources& sources,
         return;
 
     // D-11: a block longer than prepare()'s maxBlockSize is rendered completely (the HRTF path in
-    // pieces, see renderDirectBinauralHRTF) and counted, never asserted: it is handled.
+    // pieces, see renderDirectBinauralHRTF, and every path while the air-absorption stage runs, see
+    // renderWithAirAbsorption) and counted, never asserted: it is handled.
     if (sources.numSamples > preparedMaxBlock_)
         oversizedBlockCount_.fetch_add (1, std::memory_order_relaxed);
 

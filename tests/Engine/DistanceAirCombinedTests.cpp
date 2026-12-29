@@ -112,7 +112,10 @@ struct Rig
             src.objectLive[t] = src.sourceEnabledBlock[t] = true;
         }
 
-        engine.renderBlock (src, context (hrtf, air), ptrs.data(), numCh);
+        auto ctx = context (hrtf, air);
+        ctx.engineSelectsHRTF = selectsHRTF;
+        ctx.engineFadesFormatSwitch = fadesSwitch;
+        engine.renderBlock (src, ctx, ptrs.data(), numCh);
         position += n;
     }
 
@@ -132,6 +135,8 @@ struct Rig
     bool hrtf;
     int numCh;
     int position = 0;
+    bool selectsHRTF = false;
+    bool fadesSwitch = false;
     std::vector<float> ones;
     std::vector<std::vector<float>> out;
 };
@@ -231,6 +236,108 @@ TEST_CASE ("Distance curves with air absorption: an oversized block keeps one di
         CHECK (both.engine.getOversizedBlockCount() == 12);
         CHECK (both.out == reference.out);
         CHECK (energy (both.out) > 0.0);
+    }
+}
+
+TEST_CASE ("Distance curves with air absorption: transparent at distance 0 across flag changes and a format fade",
+           "[engine][distance][air]")
+{
+    // At distance 0 the air filter is exactly transparent, so a render with the flag on must equal
+    // one that never had it on. The four curves differ there (+12, +12, +1.8 and +4.5 dB), so
+    // switching them every block still ramps the distance gain. The azimuths stay put: the pan
+    // ramps of an oversized block that the air stage splits are documented to end in its first piece.
+    constexpr int big = 5 * kPrepared + 7;
+    struct Step { int length; bool air; };
+
+    std::vector<Step> steps (40, { kPrepared, true });   // the first renderer fade ends here
+    steps.insert (steps.end(), {
+        { big, true }, { kPrepared, true }, { 2 * kPrepared, true }, { kPrepared, true },
+        { big, true }, { kPrepared, false }, { kPrepared, false }, { big, false },       // flag off after an oversized block
+        { kPrepared, false }, { kPrepared, true }, { big, true }, { kPrepared, true } });
+    const int switchAt = (int) steps.size();             // this block fades out, the next fades in
+    steps.insert (steps.end(), {
+        { big, true }, { big, true }, { kPrepared, true }, { big, true }, { kPrepared, true },
+        { big, true }, { kPrepared, false }, { kPrepared, false } });
+
+    struct Case
+    {
+        const char* name;
+        Path path;
+        OutputFormat switchTo;
+        int profile;   // -1: the consumer chooses the path; otherwise engineSelectsHRTF with this profile
+    };
+
+    const std::array<Case, 7> cases { {
+        { "Simple binaural to surround",    kPaths[0], OutputFormat::Surround7_1_4, -1 },
+        { "HRTF binaural to Ambisonics",    kPaths[1], OutputFormat::AmbisonicsHOA, -1 },
+        { "Stereo variant to surround",     kPaths[2], OutputFormat::Surround7_1_4, -1 },
+        { "Surround to Ambisonics",         kPaths[3], OutputFormat::AmbisonicsHOA, -1 },
+        { "Ambisonics to surround",         kPaths[4], OutputFormat::Surround7_1_4, -1 },
+        { "Engine-selected HRTF",           kPaths[0], OutputFormat::Surround7_1_4, 5 },
+        { "Engine-selected Simple profile", kPaths[0], OutputFormat::Surround7_1_4, 0 } } };
+
+    std::vector<int> blocks;
+    for (const auto& step : steps)
+        blocks.push_back (step.length);
+    const auto x = noiseSignals (total (blocks));
+
+    for (const auto& c : cases)
+    {
+        INFO (c.name);
+        Rig on (c.path), never (c.path);
+        for (Rig* rig : { &on, &never })
+        {
+            rig->fadesSwitch = true;
+            rig->numCh = std::max (rig->numCh, OutputFormatRegistry::getInfo (c.switchTo).requiredChannels);
+            rig->out.resize ((size_t) rig->numCh);
+            if (c.profile >= 0)
+            {
+                rig->selectsHRTF = true;
+                rig->engine.setHRTFProfile (c.profile);
+                REQUIRE (rig->engine.waitForHRTFProfileIdle (30000));
+            }
+        }
+
+        int oversized = 0;
+        for (int b = 0; b < (int) steps.size(); ++b)
+        {
+            INFO ("block " << b);
+            if (b == switchAt)
+            {
+                on.engine.setOutputFormat (c.switchTo);
+                never.engine.setOutputFormat (c.switchTo);
+            }
+
+            Scene scene = sceneAt (0, false);
+            for (int k = 0; k < (int) kSlots.size(); ++k)
+            {
+                const auto t = (size_t) kSlots[(size_t) k];
+                scene.objects[t].distance = 0.0f;
+                scene.curves[t] = static_cast<DistanceCurve> ((b + k) % kNumDistanceCurves);
+            }
+
+            const int n = steps[(size_t) b].length;
+            const int start = on.position;
+            on.render (x, scene, n, steps[(size_t) b].air);
+            never.render (x, scene, n, false);
+            oversized += n > kPrepared ? 1 : 0;
+
+            // Simple binaural and the stereo variants carry the distance in the pan gains, so an
+            // oversized block may differ there (documented). The block after it may not.
+            const auto format = b > switchAt ? c.switchTo : c.path.format;
+            const bool simple = format == OutputFormat::Stereo
+                                || (format == OutputFormat::Binaural && ! c.path.hrtf && c.profile != 5);
+            if (simple && n > kPrepared)
+                continue;
+
+            bool same = true;
+            for (int ch = 0; ch < on.numCh; ++ch)
+                same = same && std::equal (on.out[(size_t) ch].begin() + start, on.out[(size_t) ch].end(),
+                                           never.out[(size_t) ch].begin() + start);
+            CHECK (same);
+        }
+        CHECK (on.engine.getOversizedBlockCount() == oversized);
+        CHECK (energy (on.out) > 0.0);
     }
 }
 
