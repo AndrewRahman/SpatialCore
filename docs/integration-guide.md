@@ -204,8 +204,9 @@ sources.distanceCurve[t] = spatialcore::DistanceCurve::Exponential;   // default
 | `Exponential` | 3 | `2^(1 - r)` | +4.5 dB | -7.5 dB | -19.6 dB |
 
 - `Inverse` is `distanceAttenuation()`, the law the library has always used, bit for bit.
-- The gain ramps linearly across the block from the previous block's value, so a moving object or a curve switch does not click.
-- Set it together with `engineComputesGains`. On the Simple binaural and stereo-variant paths the gain arrays carry the distance, so arrays you supply yourself are used as they are and the curve has no effect there.
+- While the flag stays on, the gain ramps linearly across the block from the previous block's value, so a moving object or a curve switch does not click.
+- Set the flag once and do not toggle it during playback. On the HRTF, Ambisonics and discrete-surround paths the first block with the flag starts at the curve's own gain, so the level can step within one sample if the gain you were supplying differs from it. (Simple binaural and the stereo variants ramp from the last gains they rendered, also after `prepare()`.)
+- Set it together with `engineComputesGains`. On the Simple binaural and stereo-variant paths the gain arrays carry the distance, so arrays you supply yourself are used as they are and the curve has no effect there. One exception: `engineSelectsHRTF` on its own already makes the engine fill `objGains`, so on a binaural block the curve does apply.
 - `distGainPerSample` is ignored while the flag is on and may stay null. With the flag off (the default) nothing changes and `distanceCurve` is not read.
 - The saved values are never renumbered, so you can store them in your sessions. A value outside the enum renders as `Inverse`.
 - To draw a curve or show a level, call `distanceCurveGain (curve, distance)`. It is pure and never returns a non-finite gain (NaN or infinity gives 0).

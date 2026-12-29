@@ -29,7 +29,7 @@ SpatialCore takes audio objects with 3D positions (azimuth, elevation, distance)
 - **Direct Binaural** — Woodworth ITD+ILD (internal, for Simple profile)
 
 ### Distance Attenuation
-- **DistanceCurve** — Inverse (default), InverseSquare, Linear or Exponential, chosen per object in `RenderSources::distanceCurve` and applied on every render path when `RenderBlockContext::engineComputesDistance` is set (see docs/integration-guide.md "Distance curves")
+- **DistanceCurve** — Inverse (default), InverseSquare, Linear or Exponential, chosen per object in `RenderSources::distanceCurve` and applied on every render path when `RenderBlockContext::engineComputesDistance` and `engineComputesGains` are both set; without `engineComputesGains` it has no effect on the stereo variants, nor on Simple binaural unless `engineSelectsHRTF` is set (see docs/integration-guide.md "Distance curves")
 
 ### HRTF Binaural Rendering
 - **HRTFDatabase** — SOFA file loading via libmysofa (from a file, from memory, or `loadFromBinaryData` for the embedded profiles), KD-tree HRIR lookup
