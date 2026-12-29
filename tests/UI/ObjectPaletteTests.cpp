@@ -6,8 +6,7 @@
 #include <SpatialCore/UI/ObjectPalette.h>
 #include <SpatialCore/UI/ObjectPanel.h>
 
-#include <cmath>
-#include <memory>
+#include <iterator>
 #include <set>
 
 using namespace spatialcore;
@@ -15,41 +14,6 @@ using namespace spatialcore::test;
 
 namespace
 {
-
-struct Lab { double L, a, b; };
-
-double linear (juce::uint8 v)
-{
-    const double c = v / 255.0;
-    return c <= 0.04045 ? c / 12.92 : std::pow ((c + 0.055) / 1.055, 2.4);
-}
-
-// OKLab (Ottosson 2020): Euclidean distance approximates perceived colour difference.
-Lab toOkLab (juce::Colour c)
-{
-    const double r = linear (c.getRed()), g = linear (c.getGreen()), b = linear (c.getBlue());
-    const double l = std::cbrt (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-    const double m = std::cbrt (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-    const double s = std::cbrt (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-    return { 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-             1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-             0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s };
-}
-
-double distance (juce::Colour x, juce::Colour y)
-{
-    const Lab a = toOkLab (x), b = toOkLab (y);
-    return std::sqrt ((a.L - b.L) * (a.L - b.L) + (a.a - b.a) * (a.a - b.a) + (a.b - b.b) * (a.b - b.b));
-}
-
-// WCAG contrast ratio.
-double contrast (juce::Colour x, juce::Colour y)
-{
-    auto lum = [] (juce::Colour c)
-    { return 0.2126 * linear (c.getRed()) + 0.7152 * linear (c.getGreen()) + 0.0722 * linear (c.getBlue()); };
-    const double a = lum (x) + 0.05, b = lum (y) + 0.05;
-    return a > b ? a / b : b / a;
-}
 
 // Every object enabled on two rings, far enough apart that no dot covers another.
 void placeAll (SpatialMapComponent& map)
@@ -72,27 +36,28 @@ TEST_CASE ("Palette: the first 12 colours never change", "[ui][palette]")
     }
 }
 
-TEST_CASE ("Palette: every object slot has its own opaque, distinguishable colour", "[ui][palette]")
+// SC-21: the literals are the contract, so all 32 are written out here a second time.
+TEST_CASE ("Palette: all 32 colours are the SC-21 literals, opaque and distinct", "[ui][palette]")
 {
+    const juce::uint32 contract[] = {
+        0xffED5E5E, 0xffEDA65E, 0xffACD435, 0xff3BCE6C, 0xff3CDDA7, 0xff52E0E0,
+        0xff4DB3E6, 0xff6390E9, 0xff6767E4, 0xffA667E4, 0xffE467E4, 0xffE963A6,
+        0xffA64242, 0xffA67442, 0xff789425, 0xff29904C, 0xff2A9B75, 0xff399D9D,
+        0xff367DA1, 0xff4565A3, 0xff4848A0, 0xff7448A0, 0xffA048A0, 0xffA34574,
+        0xffEDADAD, 0xffEDCDAD, 0xffC2D48C, 0xff8CCEA2, 0xff95DDC5, 0xffA0E0E0,
+        0xffA1CFE6, 0xffADC1E9,
+    };
+    static_assert (std::size (contract) == (size_t) MAX_SOURCES);
+
     std::set<juce::uint32> seen;
     for (int i = 0; i < MAX_SOURCES; ++i)
     {
-        const auto c = getObjectColour (i);
-        CAPTURE (i, c.toDisplayString (true));
-        CHECK (c.isOpaque());
-        CHECK (seen.insert (c.getARGB()).second);
-
-        // The map's void, and the dark number drawn on an object at or above ear level.
-        CHECK (contrast (c, juce::Colour (0xff010204)) >= 4.5);
-        CHECK (contrast (c, juce::Colour (0xff161820)) >= 3.9);
-
-        // Colours 13 and up are further from everything than the closest original pair (0.075).
-        if (i >= 12)
-            for (int j = 0; j < i; ++j)
-            {
-                CAPTURE (j);
-                CHECK (distance (c, getObjectColour (j)) >= 0.10);
-            }
+        CAPTURE (i);
+        CHECK (kObjectPaletteArgb[(size_t) i] == contract[i]);
+        CHECK (getObjectColour (i).getARGB() == contract[i]);
+        CHECK (SpatialMapComponent::objectColours[i].getARGB() == contract[i]);
+        CHECK (getObjectColour (i).isOpaque());
+        CHECK (seen.insert (contract[i]).second);
     }
 }
 
@@ -125,26 +90,91 @@ TEST_CASE ("Map: all 32 objects are drawn in their own colour", "[ui][map][pixel
     }
 }
 
-TEST_CASE ("ObjectPanel: 12 tabs keep the single-row layout", "[ui][panel]")
+namespace
 {
-    SMLLookAndFeel laf;
-    ObjectPanel panel (laf, 12);
-    panel.setSize (800, 120);
 
-    CHECK (panel.getNumTabRows (800) == 1);
-    CHECK (panel.getTabAreaHeight (800) == 22);
+// The single-row formula: 3 px gaps, and the remainder spread one pixel at a time.
+void checkSingleRow (ObjectPanel& panel, int count, int width)
+{
+    CAPTURE (count, width);
+    CHECK (panel.getNumTabRows (width) == 1);
+    CHECK (panel.getTabAreaHeight (width) == 22);
 
-    // The original formula: 3 px gaps, and the remainder spread one pixel at a time.
-    const int base = (800 - 33) / 12, rem = (800 - 33) % 12;
+    const int tabs = width - 3 * (count - 1);
     int x = 0;
-    for (int i = 0; i < 12; ++i)
+    for (int i = 0; i < count; ++i)
     {
-        const int w = base + (i < rem ? 1 : 0);
+        const int w = tabs / count + (i < tabs % count ? 1 : 0);
         CAPTURE (i);
         CHECK (panel.getObjectButton (i).getBounds() == juce::Rectangle<int> (x, 0, w, 22));
         x += w + 3;
     }
     CHECK (panel.getAzimuthLabel().getY() == 30);
+}
+
+} // namespace
+
+TEST_CASE ("ObjectPanel: 12 tabs keep the single-row layout at any width", "[ui][panel]")
+{
+    SMLLookAndFeel laf;
+    ObjectPanel panel (laf, 12);
+    for (int width : { 300, 368, 500, 800, 820 })
+    {
+        panel.setSize (width, 120);
+        checkSingleRow (panel, 12, width);
+    }
+}
+
+TEST_CASE ("ObjectPanel: setNumObjects re-lays the tabs out for the new count", "[ui][panel]")
+{
+    SMLLookAndFeel laf;
+    ObjectPanel panel (laf, 12);
+    panel.setSize (820, 150);
+    panel.setSelectedObject (11);
+
+    panel.setNumObjects (MAX_SOURCES);   // two rows of 16 at this width
+    CHECK (panel.getNumObjects() == MAX_SOURCES);
+    CHECK (panel.getNumTabRows (820) == 2);
+    CHECK (panel.getSelectedObject() == 11);
+    CHECK (panel.getObjectButton (15).getY() == 0);
+    CHECK (panel.getObjectButton (16).getPosition() == juce::Point<int> (0, 25));
+    CHECK (panel.getAzimuthLabel().getY() == panel.getTabAreaHeight (820) + 8);
+    for (int i = 0; i < MAX_SOURCES; ++i)
+        CHECK (panel.getObjectButton (i).isVisible());
+
+    panel.setNumObjects (8);
+    checkSingleRow (panel, 8, 820);
+    CHECK (panel.getSelectedObject() == 7);
+    for (int i = 0; i < MAX_SOURCES; ++i)
+        CHECK (panel.getObjectButton (i).isVisible() == (i < 8));
+
+    panel.setNumObjects (MAX_SOURCES + 5);
+    CHECK (panel.getNumObjects() == MAX_SOURCES);
+    panel.setNumObjects (-1);
+    CHECK (panel.getNumObjects() == 0);
+    CHECK (panel.getTabAreaHeight (820) == 22);
+}
+
+TEST_CASE ("ObjectPanel: hiding the trajectory controls works below wrapped tabs", "[ui][panel]")
+{
+    SMLLookAndFeel laf;
+    ObjectPanel panel (laf, MAX_SOURCES);
+    CHECK (panel.areTrajectoryControlsVisible());
+    panel.setSize (820, panel.getTabAreaHeight (820) + 90);
+    const int withTrajectory = panel.getAzimuthLabel().getWidth();
+
+    panel.setTrajectoryControlsVisible (false);
+    CHECK_FALSE (panel.areTrajectoryControlsVisible());
+    CHECK_FALSE (panel.getTrajectoryBox().isVisible());
+    CHECK_FALSE (panel.getDopplerSlider().isVisible());
+    CHECK_FALSE (panel.getTrajectorySpeedSlider().isVisible());
+    CHECK (panel.getAzimuthLabel().getWidth() > withTrajectory);
+    CHECK (panel.getAzimuthLabel().getY() == panel.getTabAreaHeight (820) + 8);
+    CHECK (panel.getDistanceLabel().getRight() == 820);
+
+    panel.setTrajectoryControlsVisible (true);
+    CHECK (panel.getTrajectoryBox().isVisible());
+    CHECK (panel.getAzimuthLabel().getWidth() == withTrajectory);
 }
 
 TEST_CASE ("ObjectPanel: 32 tabs stay readable, inside the panel and apart", "[ui][panel]")

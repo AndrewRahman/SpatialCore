@@ -649,7 +649,12 @@ worth a line in your own release notes:
   project version stays 0.5.0 under the pre-1.0 rule: SC-1 is a consumer ticket, not a SpatialCore milestone phase.
   All 32 objects have a colour (AndrewRahman/SpatialCore#31, SC-21): `getObjectColour (index)` in
   `<SpatialCore/UI/ObjectPalette.h>` is what the map and `ObjectPanel` use, and the first 12 colours are unchanged. The
-  palette is fixed; there is no way to supply your own today.
+  palette is fixed; there is no way to supply your own today. `ObjectPanel::setNumObjects` changes the object count at
+  runtime (clamped to 0..`MAX_SOURCES`, the selection stays in range), and `setTrajectoryControlsVisible (false)` removes
+  the DIR, TRAJECTORY and SPEED controls and gives their width to the position knobs; they are visible by default. More
+  than 12 tabs wrap into rows when one row would be too narrow, which moves the knobs down: size the panel with
+  `getTabAreaHeight (width)` plus 90 px, again after each `setNumObjects`, and then call `updateButtonColours()` so new
+  tabs get their colours.
 
 ## What to Keep vs Replace
 

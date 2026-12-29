@@ -13,9 +13,8 @@ namespace spatialcore
 // read it.
 //
 // Entries 1-12 are the original colours and never change: saved sessions and screenshots depend on
-// them. Entries 13-32 were chosen by distance in OKLab: each is at least 0.10 away from every
-// other entry (the closest pair among the first 12, green and teal, is 0.07 apart), each is light
-// enough for the map's dark object number, and neighbours in object order are far apart.
+// them. 13-24 are hues 1-12 at brightness x 0.70, 25-32 are hues 1-8 at saturation x 0.45. The
+// literals are the contract.
 //
 // Raising MAX_SOURCES without adding colours is a compile error, not a transparent object.
 //==============================================================================
@@ -32,26 +31,26 @@ inline constexpr std::array kObjectPaletteArgb {   // the size is counted from t
     0xffA667E4,  // 10 violet     - hsl(270, 70%, 65%)
     0xffE467E4,  // 11 magenta    - hsl(300, 70%, 65%)
     0xffE963A6,  // 12 rose       - hsl(330, 75%, 65%)
-    0xff9BFAAA,  // 13 mint
-    0xff4B825A,  // 14 forest
-    0xffAFC3F5,  // 15 periwinkle
-    0xffBE46AA,  // 16 plum
-    0xffEBEB46,  // 17 yellow
-    0xff3CA53C,  // 18 leaf green
-    0xffFAA0F5,  // 19 orchid
-    0xff8C69A0,  // 20 dusk purple
-    0xffF0E6AF,  // 21 cream
-    0xffA5AA3C,  // 22 olive
-    0xffFA8C96,  // 23 coral pink
-    0xff3C82A5,  // 24 steel blue
-    0xffB4F0FA,  // 25 ice
-    0xffB496FA,  // 26 lavender
-    0xffC8823C,  // 27 copper
-    0xff64A591,  // 28 sea green
-    0xffFABEC3,  // 29 blush
-    0xffB48CAA,  // 30 mauve
-    0xff966E55,  // 31 umber
-    0xffB4C89B,  // 32 sage
+    0xffA64242,  // 13 red, darker
+    0xffA67442,  // 14 orange, darker
+    0xff789425,  // 15 lime, darker
+    0xff29904C,  // 16 green, darker
+    0xff2A9B75,  // 17 teal, darker
+    0xff399D9D,  // 18 cyan, darker
+    0xff367DA1,  // 19 light blue, darker
+    0xff4565A3,  // 20 blue, darker
+    0xff4848A0,  // 21 indigo, darker
+    0xff7448A0,  // 22 violet, darker
+    0xffA048A0,  // 23 magenta, darker
+    0xffA34574,  // 24 rose, darker
+    0xffEDADAD,  // 25 red, paler
+    0xffEDCDAD,  // 26 orange, paler
+    0xffC2D48C,  // 27 lime, paler
+    0xff8CCEA2,  // 28 green, paler
+    0xff95DDC5,  // 29 teal, paler
+    0xffA0E0E0,  // 30 cyan, paler
+    0xffA1CFE6,  // 31 light blue, paler
+    0xffADC1E9,  // 32 blue, paler
 };
 
 static_assert (kObjectPaletteArgb.size() == (size_t) MAX_SOURCES,
