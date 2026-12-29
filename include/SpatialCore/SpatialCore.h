@@ -11,6 +11,7 @@
 #include <SpatialCore/Core/Types.h>
 #include <SpatialCore/Core/SourcePosition.h>
 #include <SpatialCore/Core/BinauralGains.h>
+#include <SpatialCore/Core/DistanceCurves.h>
 #include <SpatialCore/Core/SpatialMath.h>
 #include <SpatialCore/Core/SimpleBinauralCues.h>
 
