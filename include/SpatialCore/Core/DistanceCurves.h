@@ -7,8 +7,10 @@ namespace spatialcore
 // Distance attenuation curves (DIST-01, SpatialCore#4).
 //
 // How loud an object is at a given distance. A consumer picks one per object in
-// RenderSources::distanceCurve and sets RenderBlockContext::engineComputesDistance;
-// the engine then turns the object's distance into its gain on every render path.
+// RenderSources::distanceCurve and sets RenderBlockContext::engineComputesDistance
+// together with engineComputesGains; the engine then turns the object's distance into
+// its gain on every render path. Without engineComputesGains the curve has no effect on
+// the stereo variants, nor on Simple binaural unless engineSelectsHRTF is set.
 //
 // All four curves are written in the scaled distance the library has always used:
 //

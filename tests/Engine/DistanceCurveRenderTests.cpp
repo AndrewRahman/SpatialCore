@@ -71,8 +71,9 @@ namespace
         {
             RenderBlockContext ctx;
             ctx.sampleRate = kRate;
-            ctx.engineComputesGains = true;
+            ctx.engineComputesGains = engineGains;
             ctx.engineDerivesDispatch = true;
+            ctx.engineSelectsHRTF = selectsHRTF;
             ctx.useHRTF = hrtf;
             ctx.engineComputesDistance = engineDistance;
             return ctx;
@@ -96,6 +97,8 @@ namespace
 
         RenderEngine engine;
         bool hrtf;
+        bool engineGains = true;
+        bool selectsHRTF = false;
         int numCh;
         long clock = 0;
         RenderSources src;
@@ -310,23 +313,148 @@ TEST_CASE ("Distance curves: a curve switch mid-playback ramps and does not clic
     }
 }
 
+TEST_CASE ("Distance curves: engineSelectsHRTF applies the curve on both paths and through the blend",
+           "[engine][distance]")
+{
+    // At a fixed position the whole output, Simple, HRTF and the fade between them, is the unity
+    // render times the curve's gain. Distance 0.1875 is where the Simple path's own law is 1.
+    for (const bool engineGains : { true, false })
+    {
+        INFO ("engineComputesGains " << engineGains);
+        Rig unity (kSimple), rig (kSimple);
+        unity.place (0, 40.0f, 0.1875f);
+        rig.place (0, 40.0f, 0.5f, DistanceCurve::InverseSquare);
+        rig.src.distGainPerSample[0] = nullptr;
+        for (auto* r : { &unity, &rig })
+        {
+            r->selectsHRTF = true;
+            r->engineGains = engineGains;
+        }
+
+        unity.settle (false, 10);
+        rig.settle (true, 10);
+
+        for (const int profile : { 5, 0 })   // Simple -> HRTF, then back
+        {
+            INFO ("to profile " << profile);
+            for (auto* r : { &unity, &rig })
+            {
+                r->engine.setHRTFProfile (profile);
+                REQUIRE (r->engine.waitForHRTFProfileIdle (30000));
+            }
+
+            float worst = 0.0f, level = 0.0f;
+            int fadingBlocks = 0;
+            for (int b = 0; b < 100; ++b)   // the fade lasts 4096 samples, 64 blocks
+            {
+                unity.render (false);
+                rig.render (true);
+                fadingBlocks += rig.engine.isRendererCrossfadeActive() ? 1 : 0;
+                worst = std::max (worst, worstDifference (rig, unity, 0.1975309f));
+                level = std::max (level, peak (unity));
+            }
+            CAPTURE (worst, level);
+            CHECK (fadingBlocks > 50);
+            CHECK (! rig.engine.isRendererCrossfadeActive());
+            CHECK (level > 0.1f);
+            CHECK (worst <= 2.0e-5f * std::max (1.0f, level));   // FFT rounding, as above
+        }
+    }
+}
+
+TEST_CASE ("Distance curves: gain arrays the consumer supplies are used as they are", "[engine][distance]")
+{
+    for (const auto& path : { kSimple, kStereo })
+    {
+        INFO (path.name);
+        Rig off (path), on (path);
+        for (auto* r : { &off, &on })
+        {
+            r->place (0, 40.0f, 0.9f, DistanceCurve::InverseSquare);
+            r->src.numSamples = kBlock;
+            std::fill (r->mono.begin(), r->mono.end(), 0.5f);
+            auto ctx = r->context (r == &on);
+            ctx.engineComputesGains = false;
+            ctx.objGains[0].leftGain = ctx.objGainL[0] = 0.8f;
+            ctx.objGains[0].rightGain = ctx.objGainR[0] = 0.3f;
+            for (int b = 0; b < 3; ++b)
+                r->engine.renderBlock (r->src, ctx, r->ptrs.data(), r->numCh);
+        }
+        CHECK (peak (off) > 0.1f);
+        CHECK (identical (off, on));
+    }
+}
+
 TEST_CASE ("Distance curves: starting points and bad input", "[engine][distance]")
 {
-    SECTION ("the first block, and the first after a block without the flag, start at their own gain")
+    SECTION ("the first block after prepare(), or after a block without the flag")
     {
-        Rig rig (kAmbi);
-        rig.place (0, 0.0f, 0.5f, DistanceCurve::Exponential);
-        for (int round = 0; round < 2; ++round)
-        {
-            rig.render (true, kBlock, true);
-            // W is evalSH (0) = 1 once the SH ramp has settled, and starts from 0 on block one.
-            CHECK (std::abs (rig.bank[0][(size_t) kBlock - 1] - 0.4204482f) < 1.0e-6f);
-            rig.src.objects[0].distance = 0.0f;
-            rig.render (false, kBlock, true);
-            rig.src.objects[0].distance = 0.5f;
-            rig.render (true, kBlock, true);
-            CHECK (std::abs (rig.bank[0][0] - 0.4204482f) < 1.0e-6f);
-        }
+        // Distance 0.5 -> 0 on the default curve is a gain of 0.444 -> 4. The three paths with a
+        // per-sample distance gain start at 4; the two whose gain arrays carry the distance ramp
+        // from the last gains they rendered, across prepare() too.
+        for (const auto& path : kPaths)
+            for (const bool afterPrepare : { true, false })
+            {
+                INFO (path.name << (afterPrepare ? ", after prepare()" : ", after a flag-off block"));
+                Rig rig (path), consumer (path);   // consumer: flag off, gain supplied (HRTF only)
+                for (auto* r : { &rig, &consumer })
+                    r->place (0, 0.0f, 0.5f);
+
+                auto& supplied = consumer.consumerGain[0];
+                std::fill (supplied.begin(), supplied.end(), distanceAttenuation (0.5f));
+                for (int b = 0; b < 20; ++b)
+                {
+                    rig.render (true, kBlock, true);
+                    consumer.render (false, kBlock, true);
+                }
+
+                if (afterPrepare)
+                {
+                    for (auto* r : { &rig, &consumer })
+                    {
+                        r->engine.prepare (kRate, kBlock);
+                        REQUIRE (r->engine.waitForHRTFProfileIdle (30000));
+                    }
+                }
+                else
+                {
+                    std::fill (supplied.begin(), supplied.end(), 1.0f);
+                    rig.render (false, kBlock, true);   // its consumer gain is 1
+                    consumer.render (false, kBlock, true);
+                }
+
+                const auto before = rig.bank;
+                std::fill (supplied.begin(), supplied.end(), 4.0f);
+                rig.src.objects[0].distance = consumer.src.objects[0].distance = 0.0f;
+                rig.render (true, kBlock, true);
+                consumer.render (false, kBlock, true);
+                REQUIRE (peak (rig) > 0.0f);
+
+                if (path.hrtf)
+                {
+                    // The convolver hides the gain itself: compare with a constant supplied 4.
+                    CHECK (identical (rig, consumer));
+                    continue;
+                }
+
+                const auto first = rig.bank;
+                rig.render (true, kBlock, true);   // settled at the new gain
+                const int lfe = path.format == OutputFormat::Surround7_1_4
+                                    ? rig.engine.getBlockLayout().layout.lfeChannelIndex : -1;
+                for (int c = 0; c < rig.numCh; ++c)
+                {
+                    if (c == lfe)
+                        continue;
+                    const float settled = rig.bank[(size_t) c][0];
+                    const float start = path.gainArraysCarryDistance
+                                            ? before[(size_t) c][(size_t) kBlock - 1] : settled;
+                    CAPTURE (c, start, settled);
+                    CHECK (std::abs (first[(size_t) c][0] - start) < 2.0e-6f);
+                    CHECK (std::abs (first[(size_t) c][(size_t) kBlock - 1] - settled) < 2.0e-6f);
+                    if (path.gainArraysCarryDistance)
+                        CHECK (settled > 3.0f * start);
+                }
+            }
     }
 
     SECTION ("the fade-in block of a click-free format switch starts at its own gain (SC-20)")

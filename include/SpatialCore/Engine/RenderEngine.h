@@ -248,14 +248,26 @@ struct RenderBlockContext
     // --- Distance curves (DIST-01, SpatialCore#4) ---
     // When true, the engine computes every object's distance gain itself, from
     // RenderSources::objects[t].distance and RenderSources::distanceCurve[t], and
-    // distGainPerSample is ignored (it may stay null). The gain runs linearly from the
-    // previous block's value to this block's, so a moving object or a curve switch does
-    // not click; the first block after prepare(), or after a block without the flag,
-    // starts at its own value. On the simple-binaural and stereo-variant paths, whose
-    // gain arrays carry the distance, it takes effect only where the engine fills those
-    // arrays: set it together with engineComputesGains. Arrays you supply yourself are
-    // used as they are. Defaults false, so every existing caller renders byte-for-byte as
-    // before; this is additive, not a major bump.
+    // distGainPerSample is ignored (it may stay null). While it stays set, the gain runs
+    // linearly from the previous block's value to this block's, so a moving object or a
+    // curve switch does not click.
+    //
+    // Set it together with engineComputesGains. The simple-binaural and stereo-variant gain
+    // arrays carry the distance, so the curve takes effect there only where the engine fills
+    // them: objGains with engineComputesGains or engineSelectsHRTF, objGainL/objGainR with
+    // engineComputesGains. Arrays you supply yourself are used as they are.
+    //
+    // The first block after prepare(), or after a block without the flag:
+    //   - HRTF, Ambisonics and discrete surround: the distance gain starts at that block's
+    //     own value, with no ramp from what played before;
+    //   - simple binaural and stereo variants: the gains ramp from the last ones that path
+    //     rendered, which prepare() does not reset.
+    // So set the flag once and leave it: toggling it during playback can step the level
+    // within one sample on the first three paths, when the gain you supplied differs from
+    // the curve's.
+    //
+    // Defaults false, so every existing caller renders byte-for-byte as before; this is
+    // additive, not a major bump.
     bool engineComputesDistance = false;
 };
 
