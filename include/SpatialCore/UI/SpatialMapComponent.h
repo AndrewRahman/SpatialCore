@@ -44,7 +44,8 @@ public:
     void setTrajectoryEngine (const TrajectoryEngine* engine) { trajectoryEngine = engine; }
 
     /** Draws each enabled object's level as a glow and a ring around its dot: larger and brighter
-        when louder, nothing at or below -60 dBFS (UI-04, SpatialCore#7). The audio thread writes
+        when louder, nothing at or below -60 dBFS (UI-04, SpatialCore#7). A ring near the edge
+        of the map grows less, so it stays inside. The audio thread writes
         the meter and paint() reads it, so repaint on a timer. Optional: with no meter (the
         default) the map looks as it always did. Owned by the caller, normally the processor, and
         must outlive the map; pass nullptr to turn the display off. Independent of
@@ -178,6 +179,7 @@ private:
     juce::Point<float> spatialToPixel (float azimuthDeg, float distance) const;
     std::pair<float, float> pixelToSpatial (juce::Point<float> pixel) const;
     int findObjectAt (juce::Point<float> pos) const;
+    void paintLevels (juce::Graphics& g) const;
     float dotSizeFor (int index) const;  // diameter in px: selection and elevation
 
     // v0.7: Star field — deterministic twinkling dots

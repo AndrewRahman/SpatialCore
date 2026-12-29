@@ -24,7 +24,9 @@ namespace
     }
 }
 
-// The colours themselves are in ObjectPalette.h; [ui][palette] checks that no slot is missing here.
+// The colours themselves are in ObjectPalette.h, which the map reads directly. This array is the
+// same colours for consumers that index it.
+static_assert (MAX_SOURCES == 32, "add the new object slots to objectColours below");
 const juce::Colour SpatialMapComponent::objectColours[SpatialMapComponent::MAX_SOURCES] = {
     getObjectColour (0), getObjectColour (1), getObjectColour (2), getObjectColour (3),
     getObjectColour (4), getObjectColour (5), getObjectColour (6), getObjectColour (7),
@@ -168,6 +170,42 @@ void SpatialMapComponent::setObjectState (int index, float azimuthDeg, float ele
     repaint();
 }
 
+void SpatialMapComponent::paintLevels (juce::Graphics& g) const
+{
+    for (int i = 0; i < numObjects_; ++i)
+    {
+        const auto& o = objects[(size_t)i];
+        const float level = ObjectLevelMeter::toDisplayRange (levelMeter->getLevel (i));
+        if (! o.enabled || level <= 0.0f) continue;
+
+        auto pos = spatialToPixel (o.azimuthDeg, o.distance);
+        pos = { std::round (pos.x), std::round (pos.y) };
+
+        // The glow is a band around the dot. Nothing is painted under the dot itself: below ear
+        // level its fill is transparent, and a glow behind it would hide the number.
+        const float innerR = dotSizeFor (i) * 0.5f + 1.0f;
+        const float thickness = 1.0f + level;
+
+        // The quietest ring sits just outside the dot, or outside the selection halo. It grows by up
+        // to 15 px, or by as much as keeps it 1 px inside the map.
+        const float quietR = innerR + (i == selectedObject ? 4.0f : 2.0f);
+        const float edge = std::min ({ pos.x, pos.y, (float) getWidth() - pos.x, (float) getHeight() - pos.y });
+        const float largestR = std::min (quietR + 15.0f, edge - 2.0f);
+        const float ringR = std::max (innerR + 1.0f, std::min (quietR, largestR)
+                                                   + level * std::max (0.0f, largestR - quietR));
+
+        const auto colour = getObjectColour (i);
+        juce::Path band;
+        band.setUsingNonZeroWinding (false);
+        band.addEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f);
+        band.addEllipse (pos.x - innerR, pos.y - innerR, innerR * 2.0f, innerR * 2.0f);
+        g.setColour (colour.withAlpha (0.08f + 0.27f * level));
+        g.fillPath (band);
+        g.setColour (colour.withAlpha (0.25f + 0.65f * level));
+        g.drawEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f, thickness);
+    }
+}
+
 void SpatialMapComponent::paint (juce::Graphics& g)
 {
     float radius = std::min (getWidth(), getHeight()) * 0.45f;
@@ -306,6 +344,10 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         g.drawLine (cx, cy + reticleR, cx, cy + reticleR + armLen, 0.5f);
     }
 
+    // Object levels, under the cardinals and every dot (SpatialCore#7)
+    if (levelMeter != nullptr)
+        paintLevels (g);
+
     // Cardinals — JetBrains Mono Medium, wide tracking, larger text
     g.setColour (textEtched);
     g.setFont (makeFont (monoFaces_->medium, 14.0f, 0.2f));
@@ -323,7 +365,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         && trajectoryStates[(size_t)selectedObject].shape != 0)
     {
         auto& ts = trajectoryStates[(size_t)selectedObject];
-        auto objCol = objectColours[selectedObject];
+        auto objCol = getObjectColour (selectedObject);
 
         // --- Glow trail: sample trajectory path at ~240 phase points ---
         // Higher sample count for smooth trails with large origin-relative shapes
@@ -464,27 +506,6 @@ void SpatialMapComponent::paint (juce::Graphics& g)
     if (selectedObject >= 0 && selectedObject < numObjects_)
         drawOrder.push_back (selectedObject);
 
-    // Object levels, under every dot so a loud object never covers its neighbours (SpatialCore#7)
-    if (levelMeter != nullptr)
-    {
-        for (int i : drawOrder)
-        {
-            const auto& o = objects[(size_t)i];
-            const float level = ObjectLevelMeter::toDisplayRange (levelMeter->getLevel (i));
-            if (! o.enabled || level <= 0.0f) continue;
-
-            auto pos = spatialToPixel (o.azimuthDeg, o.distance);
-            pos = { std::round (pos.x), std::round (pos.y) };
-            // Starts just outside the dot, or outside the selection halo.
-            const float ringR = dotSizeFor (i) * 0.5f + (i == selectedObject ? 5.0f : 3.0f) + 15.0f * level;
-
-            g.setColour (objectColours[i].withAlpha (0.08f + 0.27f * level));
-            g.fillEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f);
-            g.setColour (objectColours[i].withAlpha (0.25f + 0.65f * level));
-            g.drawEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f, 1.0f + level);
-        }
-    }
-
     for (int i : drawOrder)
     {
         if (! objects[(size_t)i].enabled) continue;
@@ -503,7 +524,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         // 1. Selection halo (scales with dot, alpha adapts by hemisphere)
         if (i == selectedObject)
         {
-            g.setColour (objectColours[i].withAlpha (isAbove ? 0.3f : 0.15f));
+            g.setColour (getObjectColour (i).withAlpha (isAbove ? 0.3f : 0.15f));
             float haloSize = dotSize + 8.0f;
             float haloHalf = haloSize * 0.5f;
             g.fillEllipse (pos.x - haloHalf, pos.y - haloHalf, haloSize, haloSize);
@@ -518,7 +539,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
 
             // Soft ambient glow (always present when active)
             float ambientR = half + 8.0f + act * 6.0f;
-            g.setColour (objectColours[i].withAlpha (act * 0.20f));
+            g.setColour (getObjectColour (i).withAlpha (act * 0.20f));
             g.fillEllipse (pos.x - ambientR, pos.y - ambientR, ambientR * 2.0f, ambientR * 2.0f);
 
             // Expanding pulse ring (prototype tapPulse keyframes)
@@ -550,7 +571,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
             if (ringOpacity > 0.01f)
             {
                 float ringR = (half + 4.0f) * ringScale;
-                g.setColour (objectColours[i].withAlpha (ringOpacity * act));
+                g.setColour (getObjectColour (i).withAlpha (ringOpacity * act));
                 g.drawEllipse (pos.x - ringR, pos.y - ringR, ringR * 2.0f, ringR * 2.0f, 1.5f);
             }
         }
@@ -572,8 +593,8 @@ void SpatialMapComponent::paint (juce::Graphics& g)
                 coreBrightness = 1.4f - ((phase - 0.08f) / 0.10f) * 0.4f;
         }
         auto coreColour = (coreBrightness > 1.01f)
-                        ? objectColours[i].brighter (coreBrightness - 1.0f)
-                        : objectColours[i];
+                        ? getObjectColour (i).brighter (coreBrightness - 1.0f)
+                        : getObjectColour (i);
 
         g.setColour (coreColour);
         g.strokePath (dotPath, juce::PathStrokeType (1.2f));
@@ -586,7 +607,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         //    Converts glyphs to a Path, then fills + strokes for guaranteed visual weight.
         //    GlyphArrangement getBoundingBox() centers on actual pixel bounds (no descent offset).
         {
-            auto labelColour = isAbove ? juce::Colour (0xff161820) : objectColours[i];
+            auto labelColour = isAbove ? juce::Colour (0xff161820) : getObjectColour (i);
             juce::Font labelFont = makeFont (monoFaces_->bold, 10.0f);
             juce::GlyphArrangement glyphs;
             juce::String numText (i + 1);
@@ -613,7 +634,7 @@ void SpatialMapComponent::paint (juce::Graphics& g)
         if (drawElevationLabel)
         {
             float labelOffsetY = isAbove ? -(half + 14.0f) : (half + 2.0f);
-            g.setColour (objectColours[i].withAlpha (0.85f));
+            g.setColour (getObjectColour (i).withAlpha (0.85f));
             g.setFont (makeFont (monoFaces_->regular, 11.0f));
             juce::String elText = (elDeg > 0.0f ? "+" : "")
                                 + juce::String (juce::roundToInt (elDeg))

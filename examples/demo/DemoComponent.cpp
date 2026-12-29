@@ -308,16 +308,16 @@ void DemoComponent::setLevelsVisible (bool visible)
 
 void DemoComponent::setFullScene()
 {
-    // Rings of 14, 11 and 7. Every third object is silent; the others rise from -50 to 0 dBFS.
+    // Rings of 14, 11 and 7. Every third object is silent; the others fall from 0 to -50 dBFS.
     for (int i = 0; i < kNumObjects; ++i)
     {
         const int ring = i < 14 ? 0 : (i < 25 ? 1 : 2);
         const int first[] = { 0, 14, 25 }, count[] = { 14, 11, 7 };
-        const float distance[] = { 0.95f, 0.65f, 0.35f };
+        const float distance[] = { 1.0f, 0.65f, 0.35f };
         const float az = 360.0f * (float) (i - first[ring]) / (float) count[ring];
         setObject (i, wrapAzimuth (az), 0.0f, distance[ring], true);
         setObjectGain (i, i % 3 == 0 ? 0.0f
-                                     : juce::Decibels::decibelsToGain (-50.0f + 50.0f * (float) i / (float) (kNumObjects - 1)));
+                                     : juce::Decibels::decibelsToGain (-50.0f * (float) i / (float) (kNumObjects - 1)));
     }
     objectSelected (0);
 }
@@ -755,6 +755,12 @@ bool DemoComponent::writeFeatureScreenshots (const juce::File& dir, juce::String
     if (! writePng (dir.getChildFile ("32-objects.png")))
         return false;
     report << "32-objects: " << kNumObjects << " objects on, " << panel_.getNumTabRows (kPanelWidth) << " tab rows\n";
+
+    // Every fourth object below ear level, and a loud one selected. The loudest are at the outer
+    // ring, where the map's edge limits their level rings.
+    for (int i = 1; i < kNumObjects; i += 4)
+        setObject (i, getAzimuth (i), -40.0f, getDistance (i), true);
+    objectSelected (4);
 
     // One second of audio, so the meter has settled.
     jassert (deviceManager_.getCurrentAudioDevice() == nullptr);

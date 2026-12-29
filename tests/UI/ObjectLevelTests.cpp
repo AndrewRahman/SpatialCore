@@ -1,43 +1,19 @@
-// Per-object levels (UI-04, SpatialCore#7): the audio-to-UI hand-off, and what the map draws.
+// What the map draws for per-object levels (UI-04, SpatialCore#7). The meter itself is tested in
+// tests/Core/ObjectLevelMeterTests.cpp.
 
-#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "UITestSupport.h"
-#include "../Support/RealtimeGuard.h"
 #include <SpatialCore/Core/ObjectLevelMeter.h>
 #include <SpatialCore/UI/SpatialMapComponent.h>
 
-#include <atomic>
 #include <cmath>
-#include <limits>
-#include <thread>
-#include <vector>
 
 using namespace spatialcore;
 using namespace spatialcore::test;
 
 namespace
 {
-
-constexpr double kRate = 48000.0;
-
-// `seconds` of a sine into object 0, in blocks of `block`.
-float meteredSine (float amplitude, int block, double seconds)
-{
-    ObjectLevelMeter meter;
-    meter.prepare (kRate);
-    std::vector<float> buffer ((size_t) block);
-    const int blocks = (int) (seconds * kRate) / block;
-    int n = 0;
-    for (int b = 0; b < blocks; ++b)
-    {
-        for (auto& v : buffer)
-            v = amplitude * (float) std::sin (juce::MathConstants<double>::twoPi * 1000.0 * n++ / kRate);
-        meter.process (0, buffer.data(), block);
-    }
-    return meter.getLevel (0);
-}
 
 juce::Image renderScene (const ObjectLevelMeter* meter, int selected = -1)
 {
@@ -64,130 +40,7 @@ int differingPixels (const juce::Image& a, const juce::Image& b) { return differ
 
 } // namespace
 
-TEST_CASE ("Levels: process measures RMS at any block size", "[ui][levels]")
-{
-    for (int block : { 16, 64, 512, 4096 })
-    {
-        CAPTURE (block);
-        CHECK (meteredSine (1.0f, block, 2.0) == Catch::Approx (0.7071).epsilon (0.02));
-        CHECK (meteredSine (0.01f, block, 2.0) == Catch::Approx (0.007071).epsilon (0.02));
-    }
-}
-
-TEST_CASE ("Levels: a silent object falls to exactly zero", "[ui][levels]")
-{
-    ObjectLevelMeter meter;
-    meter.prepare (kRate);
-    meter.setLevel (0, 1.0f);
-
-    const std::vector<float> zeros (480, 0.0f);
-    float previous = meter.getLevel (0);
-    for (int b = 0; b < 100; ++b)   // one second
-    {
-        meter.process (0, b % 2 == 0 ? nullptr : zeros.data(), 480);
-        CHECK (meter.getLevel (0) < previous);
-        previous = meter.getLevel (0);
-    }
-    CHECK (ObjectLevelMeter::toDisplayRange (previous) < 0.5f);
-
-    for (int b = 0; b < 400; ++b)
-        meter.process (0, nullptr, 480);
-    CHECK (meter.getLevel (0) == 0.0f);
-}
-
-TEST_CASE ("Levels: bad input never reaches the reader", "[ui][levels]")
-{
-    ObjectLevelMeter meter;
-    meter.prepare (kRate);
-    CHECK (meter.getLevel (0) == 0.0f);
-
-    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
-    for (float bad : { nan, inf, -inf })
-    {
-        const float block[] = { 0.5f, bad, 0.5f };
-        meter.process (0, block, 3);
-        CHECK (meter.getLevel (0) == 0.0f);
-        meter.setLevel (0, bad);
-        CHECK (meter.getLevel (0) == 0.0f);
-    }
-    meter.setLevel (0, -1.0f);
-    CHECK (meter.getLevel (0) == 0.0f);
-
-    const float good[] = { 0.5f };
-    meter.process (-1, good, 1);
-    meter.process (MAX_SOURCES, good, 1);
-    meter.process (0, good, 0);
-    meter.setLevel (MAX_SOURCES, 1.0f);
-    for (int i = -1; i <= MAX_SOURCES; ++i)
-        CHECK (meter.getLevel (i) == 0.0f);
-
-    meter.setLevel (MAX_SOURCES - 1, 0.25f);
-    CHECK (meter.getLevel (MAX_SOURCES - 1) == 0.25f);
-    CHECK (meter.getLevel (MAX_SOURCES - 2) == 0.0f);
-    meter.reset();
-    CHECK (meter.getLevel (MAX_SOURCES - 1) == 0.0f);
-}
-
-TEST_CASE ("Levels: the display range is linear in decibels", "[ui][levels]")
-{
-    CHECK (ObjectLevelMeter::toDisplayRange (0.0f) == 0.0f);
-    CHECK (ObjectLevelMeter::toDisplayRange (0.0005f) == 0.0f);   // -66 dB
-    CHECK (ObjectLevelMeter::toDisplayRange (0.0316228f) == Catch::Approx (0.5f).margin (1.0e-4));   // -30 dB
-    CHECK (ObjectLevelMeter::toDisplayRange (1.0f) == 1.0f);
-    CHECK (ObjectLevelMeter::toDisplayRange (4.0f) == 1.0f);
-}
-
-TEST_CASE ("Levels: the audio-thread calls allocate and lock nothing", "[ui][levels][rt]")
-{
-    requireRealtimeTrapCanary();
-
-    ObjectLevelMeter meter;
-    meter.prepare (kRate);
-    const std::vector<float> block (512, 0.25f);
-
-    resetRealtimeCounts();
-    {
-        const ScopedRealtimeTrap trap;
-        for (int b = 0; b < 100; ++b)
-            for (int i = 0; i < MAX_SOURCES; ++i)
-            {
-                meter.process (i, i % 2 == 0 ? block.data() : nullptr, 512);
-                if (i == 7)
-                    meter.setLevel (i, 0.5f);
-            }
-    }
-    const auto counts = realtimeCounts();
-    CAPTURE (counts.allocs, counts.frees, counts.locks);
-    CHECK (counts.allocs == 0);
-    CHECK (counts.frees == 0);
-    CHECK (counts.locks == 0);
-    CHECK (meter.getLevel (0) > 0.2f);
-}
-
-TEST_CASE ("Levels: a map can paint while the audio thread writes", "[ui][levels]")
-{
-    ObjectLevelMeter meter;
-    meter.prepare (kRate);
-    std::atomic<bool> stop { false };
-    std::thread audio ([&]
-    {
-        const std::vector<float> block (64, 0.5f);
-        while (! stop.load())
-            for (int i = 0; i < MAX_SOURCES; ++i)
-                meter.process (i, block.data(), 64);
-    });
-
-    bool valid = true;
-    for (int frame = 0; frame < 20; ++frame)
-        valid = valid && renderScene (&meter).isValid() && std::isfinite (meter.getLevel (3));
-
-    stop.store (true);
-    audio.join();
-    CHECK (valid);
-    CHECK (meter.getLevel (3) <= 0.5001f);
-}
-
-TEST_CASE ("Map levels: no meter, or a silent one, draws exactly what it drew before", "[ui][map][pixels][levels]")
+TEST_CASE ("Map levels: a silent meter draws the same pixels as no meter", "[ui][map][pixels][levels]")
 {
     ObjectLevelMeter silent;
     silent.setLevel (0, 0.0005f);   // under the display floor
@@ -216,15 +69,95 @@ TEST_CASE ("Map levels: a loud object looks different from a silent one", "[ui][
     }
     CHECK (differingPixels (plain, renderScene (nullptr)) == 0);
     CHECK (previous > 500);
+}
 
-    // The dot itself keeps its colour: the level is drawn around it.
+TEST_CASE ("Map levels: the level never paints under the object's own dot", "[ui][map][pixels][levels]")
+{
+    ObjectLevelMeter loud;
+    loud.setLevel (0, 1.0f);
+
+    // Below ear level the fill is transparent and the number is in the object's colour.
+    for (float elevation : { 60.0f, 0.0f, -30.0f, -90.0f })
+        for (int selected : { -1, 0 })
+        {
+            SpatialMapComponent map (1);
+            map.setSize (400, 400);
+            map.setObjectState (0, 90.0f, elevation, 0.6f, true);
+            map.setSelectedObject (selected);
+            const auto plain = renderToImage (map);
+            map.setLevelMeter (&loud);
+            const auto metered = renderToImage (map);
+
+            const float z = std::sin (juce::degreesToRadians (elevation));
+            const float radius = ((selected == 0 ? 18.0f : 14.0f) + (z >= 0.0f ? 5.0f : 3.0f) * z) * 0.5f;
+            const auto centre = map.getObjectScreenPos (0).roundToInt();
+            int changed = 0;
+            for (int y = -12; y <= 12; ++y)
+                for (int x = -12; x <= 12; ++x)
+                    if (std::hypot ((float) x, (float) y) <= radius - 1.0f)
+                        changed += plain.getPixelAt (centre.x + x, centre.y + y)
+                                           != metered.getPixelAt (centre.x + x, centre.y + y) ? 1 : 0;
+            CAPTURE (elevation, selected, radius);
+            CHECK (changed == 0);
+            CHECK (differingPixels (plain, metered) > 200);
+        }
+}
+
+TEST_CASE ("Map levels: a loud object at the outer ring stays inside a 480 px map", "[ui][map][pixels][levels]")
+{
+    ObjectLevelMeter loud, quiet;
+    loud.setLevel (0, 1.0f);
+    quiet.setLevel (0, 0.003f);
+
+    for (float azimuth : { 0.0f, 90.0f, 180.0f, -90.0f })
+        for (int selected : { -1, 0 })
+        {
+            SpatialMapComponent map (1);
+            map.setSize (480, 480);
+            map.setObjectState (0, azimuth, 90.0f, 1.0f, true);
+            map.setSelectedObject (selected);
+            const auto plain = renderToImage (map);
+            map.setLevelMeter (&quiet);
+            const auto quietImage = renderToImage (map);
+            map.setLevelMeter (&loud);
+            const auto loudImage = renderToImage (map);
+
+            // The outermost pixels are untouched, so the ring is whole.
+            juce::Rectangle<int> painted;
+            for (int y = 0; y < 480; ++y)
+                for (int x = 0; x < 480; ++x)
+                    if (plain.getPixelAt (x, y) != loudImage.getPixelAt (x, y))
+                        painted = painted.isEmpty() ? juce::Rectangle<int> (x, y, 1, 1)
+                                                    : painted.getUnion ({ x, y, 1, 1 });
+            CAPTURE (azimuth, selected, painted.toString());
+            CHECK (juce::Rectangle<int> (1, 1, 478, 478).contains (painted));
+            CHECK (std::abs (painted.getWidth() - painted.getHeight()) <= 1);
+            CHECK (painted.getWidth() >= 38);
+
+            // There is still room to tell loud from quiet.
+            CHECK (differingPixels (plain, loudImage) > differingPixels (plain, quietImage));
+        }
+}
+
+TEST_CASE ("Map levels: a cardinal letter stays on top of a loud ring", "[ui][map][pixels][levels]")
+{
     ObjectLevelMeter loud;
     loud.setLevel (0, 1.0f);
     SpatialMapComponent map (1);
-    map.setSize (400, 400);
-    map.setObjectState (0, 90.0f, 0.0f, 0.6f, true);
+    map.setSize (480, 480);
+    map.setObjectState (0, 90.0f, 0.0f, 1.0f, true);
+    const auto plain = renderToImage (map);
     map.setLevelMeter (&loud);
-    const auto centre = map.getObjectScreenPos (0).roundToInt();
-    CHECK (maxChannelDiff (renderToImage (map).getPixelAt (centre.x + 5, centre.y),
-                           SpatialMapComponent::objectColours[0]) <= 8);
+    const auto metered = renderToImage (map);
+
+    // The brightest pixel of the "L", left of the dot (whose left edge is at x = 17).
+    juce::Point<int> letter;
+    for (int y = 232; y < 248; ++y)
+        for (int x = 2; x < 16; ++x)
+            if (rgbSum (plain.getPixelAt (x, y)) > rgbSum (plain.getPixelAt (letter.x, letter.y)))
+                letter = { x, y };
+    const auto before = plain.getPixelAt (letter.x, letter.y), after = metered.getPixelAt (letter.x, letter.y);
+    CAPTURE (letter.toString(), before.toDisplayString (true), after.toDisplayString (true));
+    CHECK (rgbSum (before) > 150);
+    CHECK (maxChannelDiff (before, after) <= 40);
 }
