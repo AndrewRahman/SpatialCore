@@ -16,6 +16,7 @@ add_executable(SpatialCoreTests
     OSC/OSCPortValidationTests.cpp
     Trajectory/TrajectoryTests.cpp
     Trajectory/DopplerTests.cpp
+    Core/DistanceCurveTests.cpp
     Core/SpatialMathTests.cpp
     Core/CountsTests.cpp
     Core/UmbrellaTests.cpp
@@ -37,6 +38,7 @@ add_executable(SpatialCoreTests
     Engine/RenderEngineTests.cpp
     Engine/TripleBufferIndexTests.cpp
     Engine/ProfileSwitchTests.cpp
+    Engine/DistanceCurveRenderTests.cpp
     Engine/ControlRouteTests.cpp
     Engine/RealtimeSafetyTests.cpp
     Engine/MultiInstanceTests.cpp

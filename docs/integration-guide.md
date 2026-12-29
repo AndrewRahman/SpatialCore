@@ -168,6 +168,7 @@ ctx.engineComputesGains    = true;   // gains for every path, from the object po
 ctx.engineDerivesDispatch  = true;   // format, binaural/stereo/Ambisonics flags and order, from the engine's own layout
 ctx.engineSelectsHRTF      = true;   // the engine picks Simple or HRTF itself, and blends them during a switch
 ctx.engineFadesFormatSwitch = true;  // a format switch fades out and in instead of clicking
+ctx.engineComputesDistance = true;   // distance gain from the object's distance and its chosen curve
 ```
 
 Then, outside the audio thread, call `engine.setHRTFProfile (n)` to change the HRTF profile and `engine.setAlgorithmIndex (kAlgorithmIndex...)` to change the speaker algorithm. On the audio thread, read `engine.getBlockLayout()` after `renderBlock()` to choose the output channel map. What each one buys you:
@@ -176,6 +177,7 @@ Then, outside the audio thread, call `engine.setHRTFProfile (n)` to change the H
 - `engineDerivesDispatch`: the dispatch fields and the layout come from one snapshot per block, so a format switch landing mid-block cannot tear them apart (SC-16).
 - `engineSelectsHRTF` with `setHRTFProfile`: a profile switch, including Simple to HRTF and back, is click-free (D-15).
 - `engineFadesFormatSwitch`: an output-format switch is click-free (SC-20).
+- `engineComputesDistance`: you do not compute or supply `distGainPerSample`, and each object can use its own distance curve (see "Distance curves" below).
 - `getBlockLayout()`: the channel map you choose is the one of the layout the block really rendered, so it stays paired with the samples (SC-17).
 
 **Choose one mode for gains.** Either (A) the engine computes them (`engineComputesGains = true`, recommended), or (B) you supply them yourself on every block, for every active object, in the array of the path you render: `objChannelGains` for discrete surround, `objGains` for the Simple binaural path, and `objGainL`, `objGainR` and `stereoMode` for the stereo variants. Every flag above defaults to `false`, so a plugin that sets none of them renders exactly as it did before.
@@ -183,6 +185,31 @@ Then, outside the audio thread, call `engine.setHRTFProfile (n)` to change the H
 **If you choose (B),** a block on which every active object's gains on the rendered path are exactly zero is counted by `engine.getUnsuppliedGainsBlockCount()`, and the first one asserts in a Debug build. In Release it is only counted and plays what you supplied, which is silence: the engine never fills gains in for you. The direct-binaural HRTF path, the Ambisonics formats and a block with no active object are never counted. Assert in your plugin's own tests that the count is 0 after you render your real configurations; that is how the mistake behind SpatialCore#14 (gains neither computed nor supplied, so silence) gets caught.
 
 The worked example of this whole set is `examples/harness/src/HarnessPlugin.cpp`, with a short comment on why each call is there. `examples/harness/` builds in CI in a manual run (CI has only a `workflow_dispatch` trigger since PR #46, 2026-10-25), from a real submodule of the GitHub remote.
+
+### Distance curves
+
+With `ctx.engineComputesDistance = true` the engine turns each object's distance into its gain (DIST-01, SpatialCore#4). Pick the curve per object, on any block:
+
+```cpp
+sources.distanceCurve[t] = spatialcore::DistanceCurve::Exponential;   // default: Inverse
+```
+
+`r = max (0.1, 4 * distance + 0.25)`, where `distance` is `ObjectState::distance` (0 at the listener, 1 at the edge of the map). Every curve is 0 dB at distance 0.1875.
+
+| `DistanceCurve` | Saved value | Gain | Distance 0 | 0.5 | 1 |
+|---|---|---|---|---|---|
+| `Inverse` (default) | 0 | `1 / r` | +12.0 dB | -7.0 dB | -12.6 dB |
+| `InverseSquare` | 1 | `min (4, 1 / r^2)` | +12.0 dB | -14.1 dB | -25.1 dB |
+| `Linear` | 2 | `max (0, (4.25 - r) / 3.25)` | +1.8 dB | -4.2 dB | silent |
+| `Exponential` | 3 | `2^(1 - r)` | +4.5 dB | -7.5 dB | -19.6 dB |
+
+- `Inverse` is `distanceAttenuation()`, the law the library has always used, bit for bit.
+- While the flag stays on, the gain ramps linearly across the block from the previous block's value, so a moving object or a curve switch does not click.
+- Set the flag once and do not toggle it during playback. On the HRTF, Ambisonics and discrete-surround paths the first block with the flag starts at the curve's own gain, so the level can step within one sample if the gain you were supplying differs from it. (Simple binaural and the stereo variants ramp from the last gains they rendered, also after `prepare()`.)
+- Set it together with `engineComputesGains`. On the Simple binaural and stereo-variant paths the gain arrays carry the distance, so arrays you supply yourself are used as they are and the curve has no effect there. One exception: `engineSelectsHRTF` on its own already makes the engine fill `objGains`, so on a binaural block the curve does apply.
+- `distGainPerSample` is ignored while the flag is on and may stay null. With the flag off (the default) nothing changes and `distanceCurve` is not read.
+- The saved values are never renumbered, so you can store them in your sessions. A value outside the enum renders as `Inverse`.
+- To draw a curve or show a level, call `distanceCurveGain (curve, distance)`. It is pure and never returns a non-finite gain (NaN or infinity gives 0).
 
 ### Wiring OSC, trajectories and the map into RenderEngine
 

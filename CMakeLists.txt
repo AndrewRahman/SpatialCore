@@ -137,6 +137,7 @@ add_library(SpatialCore STATIC
     src/Algorithms/DirectBinauralAlgorithm.cpp
     src/Algorithms/ConstantPowerAlgorithm.cpp
     # Core
+    src/Core/DistanceCurves.cpp
     src/Core/SpatialMath.cpp
     # Binaural
     src/Binaural/HRTFDatabase.cpp

@@ -89,6 +89,14 @@ pairs one format's dispatch with another format's layout and renders a torn, sil
 block when a format switch lands mid-block. With the flag left `false` the consumer's
 flags are honoured verbatim, so existing consumers are unaffected.
 
+`RenderBlockContext::engineComputesDistance` (default `false`, DIST-01, SpatialCore#4) makes the engine
+compute each object's distance gain from `objects[t].distance` and `RenderSources::distanceCurve[t]`
+(`DistanceCurve` in `Core/DistanceCurves.h`: `Inverse` 0, `InverseSquare` 1, `Linear` 2, `Exponential` 3;
+persisted by consumers, never renumber) and ignore `distGainPerSample`. The gain ramps linearly across the
+block. `Inverse`, the default, is `distanceAttenuation()` bit for bit. Set it with `engineComputesGains`:
+the Simple binaural and stereo-variant gain arrays carry the distance, so consumer-supplied arrays are used
+as they are. With the flag `false` the output is byte-for-byte as before and the curves are not read.
+
 **HRTF profile switching (DATA-01).** `RenderEngine::setHRTFProfile (int profileIndex)` is the one
 call a consumer makes to change profile (0 = Simple, 1-5 the SOFA profiles of `HRTFProfile.h`). It is
 message-thread-only and returns at once. An engine-owned worker loads the profile into the renderer the

@@ -28,6 +28,9 @@ SpatialCore takes audio objects with 3D positions (azimuth, elevation, distance)
 - **Ambisonics** — 3rd-order HOA speaker decode with max-rE weighting (ACN/SN3D, no Condon-Shortley phase). The max-rE belongs to this speaker decode; the Ambisonics output formats are plain AmbiX and carry no weighting
 - **Direct Binaural** — Woodworth ITD+ILD (internal, for Simple profile)
 
+### Distance Attenuation
+- **DistanceCurve** — Inverse (default), InverseSquare, Linear or Exponential, chosen per object in `RenderSources::distanceCurve` and applied on every render path when `RenderBlockContext::engineComputesDistance` and `engineComputesGains` are both set; without `engineComputesGains` it has no effect on the stereo variants, nor on Simple binaural unless `engineSelectsHRTF` is set (see docs/integration-guide.md "Distance curves")
+
 ### HRTF Binaural Rendering
 - **HRTFDatabase** — SOFA file loading via libmysofa (from a file, from memory, or `loadFromBinaryData` for the embedded profiles), KD-tree HRIR lookup
 - **PartitionedConvolver** — Real-time FFT overlap-save convolution
