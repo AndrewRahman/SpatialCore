@@ -220,6 +220,34 @@ sources.distanceCurve[t] = spatialcore::DistanceCurve::Exponential;   // default
 - The saved values are never renumbered, so you can store them in your sessions. A value outside the enum renders as `Inverse`.
 - To draw a curve or show a level, call `distanceCurveGain (curve, distance)`. It is pure and never returns a non-finite gain (NaN or infinity gives 0).
 
+### Doppler
+
+`DopplerVelocity` turns an object's motion into semitones, and `DopplerResampler` applies them to its audio (SpatialCore#17). Both run in your plugin, on the audio thread, before `renderBlock`: the engine renders the buffers you hand it and has no doppler of its own.
+
+```cpp
+spatialcore::DopplerVelocity  velocity;
+spatialcore::DopplerResampler resampler;
+
+// prepareToPlay
+resampler.prepare (sampleRate, maxBlock);
+velocity.resetAll();
+setLatencySamples (resampler.getLatencySamples());   // plus your own latency
+
+// processBlock, for every object, before engine.renderBlock (sources, ctx, ...)
+velocity.update (obj, azRad, elRad, distance, dopplerAmount, (float) numSamples / (float) sampleRate);
+velocity.smooth (obj);
+resampler.process (obj, mono[obj], mono[obj], numSamples, velocity.getSmoothedSemitones (obj));
+sources.monoBuffers[obj] = mono[obj];
+```
+
+- **It is a moving delay,** the same law as OpenSpatialDelay's doppler: the delay changes by `1 - 2^(semitones / 12)` samples per sample, and the semitones move in a straight line across each block.
+- **Latency is fixed** at 40 ms plus 12 samples (1932 samples at 48 kHz). With 0 semitones a resting object comes out as a bit-exact copy that late. Run every object through the stage, with `dopplerAmount` 0 for the ones without doppler, and delay any dry path to match. Do not switch the stage in and out while audio plays, because that moves the object by 40 ms.
+- **The delay stays bounded.** 40 ms each way covers the sound travel time over `DopplerVelocity`'s whole range (12.5 m). The delay also glides back to the nominal latency, at most 1.8 cents off pitch, which takes up to 40 s after a long move. When a shift lasts longer than the line can follow, the stage crossfades back to the centre over 10 ms and keeps the pitch. In a 5 minute test an orbit at 0.3 turns a second never needed that, one at 1 turn a second needed it twice, and one at 5 turns a second 32 times.
+- **Quality:** a 24-tap windowed sinc. At a 48 kHz sample rate the measured peak error against an ideal delay of a full-scale sine is -85 dB or better at six frequencies from 100 Hz to 18 kHz, and -37 dB at 20 kHz. Shifting up does not filter first, so content above Nyquist divided by the ratio aliases.
+- **Values are contained.** Shifts are clamped to 12 semitones either way, and a non-finite shift means none. Still clamp an OSC `/doppler` amount to your parameter's range before you pass it to `update`.
+- **Give `DopplerVelocity` a position that moves on every block.** A position that only changes on a 60 Hz timer looks like short bursts of speed at small block sizes. Smooth it at block rate first, as `examples/demo/DemoComponent.cpp` does.
+- **Objects that switch off:** either keep processing them, or call `resampler.reset (obj)` and `velocity.reset (obj, ...)` when they come back.
+
 ### Wiring OSC, trajectories and the map into RenderEngine
 
 `examples/demo/DemoComponent.cpp` is the worked example: ADM-OSC in and out, trajectories and the spatial map all driving `RenderEngine`. Build it with `-DSPATIALCORE_BUILD_EXAMPLES=ON` (see the README), and run `SpatialCoreDemo --selftest` to see all three routes reach the renderer. The rules it follows:

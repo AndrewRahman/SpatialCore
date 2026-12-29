@@ -54,6 +54,7 @@
 // Trajectory
 #include <SpatialCore/Trajectory/TrajectoryEngine.h>
 #include <SpatialCore/Trajectory/DopplerVelocity.h>
+#include <SpatialCore/Trajectory/DopplerResampler.h>
 
 // Engine (the consumer-facing render facade)
 #include <SpatialCore/Engine/RenderEngine.h>

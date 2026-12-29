@@ -158,6 +158,7 @@ add_library(SpatialCore STATIC
     # Trajectory
     src/Trajectory/TrajectoryEngine.cpp
     src/Trajectory/DopplerVelocity.cpp
+    src/Trajectory/DopplerResampler.cpp
     # Engine
     src/Engine/RenderEngine.cpp
 )

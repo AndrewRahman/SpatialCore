@@ -16,6 +16,7 @@ add_executable(SpatialCoreTests
     OSC/OSCPortValidationTests.cpp
     Trajectory/TrajectoryTests.cpp
     Trajectory/DopplerTests.cpp
+    Trajectory/DopplerResamplerTests.cpp
     Core/DistanceCurveTests.cpp
     Core/SpatialMathTests.cpp
     Core/AirAbsorptionTests.cpp
