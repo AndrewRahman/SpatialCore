@@ -238,7 +238,7 @@ cmake -S . -B build-demo -DSPATIALCORE_BUILD_EXAMPLES=ON -DSPATIALCORE_BUILD_TES
 cmake --build build-demo --target SpatialCoreDemo -j8
 ```
 
-Run it with no arguments for the interactive app. `--screenshots <dir>` writes `before-drag.png` and `after-drag.png` with no window and no audio device. `--selftest` drives the OSC, query, trajectory and map routes through `RenderEngine` on loopback and exits 0 when all four pass.
+Run it with no arguments for the interactive app. It shows all 32 object slots, the object panel, the rotate-all control and the level rings. `--screenshots <dir>` writes `before-drag.png`, `after-drag.png`, `32-objects.png`, `levels.png`, `rotate-before.png` and `rotate-after.png` with no window and no audio device. `--selftest` drives the OSC, query, trajectory, map and rotate-all routes and the level meter through `RenderEngine` on loopback and exits 0 when all six pass.
 
 ### Consumer harness
 

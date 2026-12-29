@@ -1,10 +1,12 @@
 // SpatialCoreDemo entry point (Phase 4, D-01 to D-03).
 //
 // Modes:
-//   SpatialCoreDemo --screenshots <dir>   no window, no audio device: writes before-drag.png and
-//                                         after-drag.png, prints the report, exits 0 or 1
+//   SpatialCoreDemo --screenshots <dir>   no window, no audio device: writes before-drag.png,
+//                                         after-drag.png, 32-objects.png, levels.png,
+//                                         rotate-before.png and rotate-after.png, prints the
+//                                         report, exits 0 or 1
 //   SpatialCoreDemo --selftest            no window, no audio device: drives the OSC, query,
-//                                         trajectory and map routes through RenderEngine on
+//                                         trajectory, map and rotate-all routes and the level meter through RenderEngine on
 //                                         a pair of free loopback ports chosen by the OS, exits 0 on PASS, else 1
 //   SpatialCoreDemo [--osc-in <port>] [--osc-out <port>]
 //                                         interactive: a window with the map, the default audio
@@ -128,7 +130,8 @@ private:
         component->prepareRender (48000.0, 512);
 
         juce::String report;
-        const bool ok = component->writeDragScreenshots (dir, report);
+        const bool ok = component->writeDragScreenshots (dir, report)
+                     && component->writeFeatureScreenshots (dir, report);
 
         std::cout << report.toStdString();
         if (! ok)
