@@ -56,6 +56,8 @@ SpatialCore takes audio objects with 3D positions (azimuth, elevation, distance)
 
 ### Shared UI Components
 - **SpatialMapComponent** — 2D top-down spatial map with object dragging, distance rings, elevation opacity encoding, trajectory glow trails
+- **ObjectPalette** — One fixed colour per object slot (32), used by the map, the object panel and consumers (`getObjectColour (index)`)
+- **ObjectPanel** — Object tabs plus the azimuth, elevation, distance and trajectory controls; the tabs wrap into rows when 32 do not fit in one
 - **SMLLookAndFeel** — Dark theme (#0A0A14), cyan/purple/amber color system, 48px arc knobs
 - **ReverseSlider** — Azimuth knob (clockwise rotation = clockwise on map)
 - **IndicatorToggle** — Toggle pill with indicator dot

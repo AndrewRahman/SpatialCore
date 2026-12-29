@@ -1,4 +1,5 @@
 #include <SpatialCore/UI/SpatialMapComponent.h>
+#include <SpatialCore/UI/ObjectPalette.h>
 #include "SpatialCoreUIFontData.h"
 #include <atomic>
 #include <cmath>
@@ -23,19 +24,16 @@ namespace
     }
 }
 
+// The colours themselves are in ObjectPalette.h; [ui][palette] checks that no slot is missing here.
 const juce::Colour SpatialMapComponent::objectColours[SpatialMapComponent::MAX_SOURCES] = {
-    juce::Colour (0xffED5E5E),  //  1 red        — hsl(0, 80%, 65%)
-    juce::Colour (0xffEDA65E),  //  2 orange     — hsl(30, 80%, 65%)
-    juce::Colour (0xffACD435),  //  3 lime       — hsl(75, 65%, 52%)
-    juce::Colour (0xff3BCE6C),  //  4 green      — hsl(140, 60%, 52%)
-    juce::Colour (0xff3CDDA7),  //  5 teal       — hsl(160, 70%, 55%)
-    juce::Colour (0xff52E0E0),  //  6 cyan       — hsl(180, 70%, 60%)
-    juce::Colour (0xff4DB3E6),  //  7 light blue — hsl(200, 75%, 60%)
-    juce::Colour (0xff6390E9),  //  8 blue       — hsl(220, 75%, 65%)
-    juce::Colour (0xff6767E4),  //  9 indigo     — hsl(240, 70%, 65%)
-    juce::Colour (0xffA667E4),  // 10 violet     — hsl(270, 70%, 65%)
-    juce::Colour (0xffE467E4),  // 11 magenta    — hsl(300, 70%, 65%)
-    juce::Colour (0xffE963A6),  // 12 rose       — hsl(330, 75%, 65%)
+    getObjectColour (0), getObjectColour (1), getObjectColour (2), getObjectColour (3),
+    getObjectColour (4), getObjectColour (5), getObjectColour (6), getObjectColour (7),
+    getObjectColour (8), getObjectColour (9), getObjectColour (10), getObjectColour (11),
+    getObjectColour (12), getObjectColour (13), getObjectColour (14), getObjectColour (15),
+    getObjectColour (16), getObjectColour (17), getObjectColour (18), getObjectColour (19),
+    getObjectColour (20), getObjectColour (21), getObjectColour (22), getObjectColour (23),
+    getObjectColour (24), getObjectColour (25), getObjectColour (26), getObjectColour (27),
+    getObjectColour (28), getObjectColour (29), getObjectColour (30), getObjectColour (31),
 };
 
 SpatialMapComponent::MonoFaces::MonoFaces()

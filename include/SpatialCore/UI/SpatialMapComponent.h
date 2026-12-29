@@ -73,6 +73,7 @@ public:
     std::function<void (int objectIndex)> onDragEnded;
 
     static constexpr int MAX_SOURCES = spatialcore::MAX_SOURCES;
+    /** One colour per object slot, the same values as getObjectColour (ObjectPalette.h). */
     static const juce::Colour objectColours[MAX_SOURCES];
 
     /** Return the object's centre position within this component, in local

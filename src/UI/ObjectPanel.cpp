@@ -1,4 +1,5 @@
 #include <SpatialCore/UI/ObjectPanel.h>
+#include <SpatialCore/UI/ObjectPalette.h>
 
 namespace spatialcore
 {
@@ -63,7 +64,7 @@ ObjectPanel::ObjectPanel (SMLLookAndFeel& lf, int numObjects)
     addAndMakeVisible (distanceSlider);
     addAndMakeVisible (distanceLabel);
 
-    enabledToggle = std::make_unique<IndicatorToggle> ("ON", SpatialMapComponent::objectColours[0],
+    enabledToggle = std::make_unique<IndicatorToggle> ("ON", getObjectColour (0),
                                                        lookAndFeel.jetbrainsMedium);
     addAndMakeVisible (*enabledToggle);
 
@@ -131,7 +132,7 @@ void ObjectPanel::updateButtonColours()
     for (int i = 0; i < numObjects_; ++i)
     {
         auto& btn = objectButtons[(size_t) i];
-        auto colour = SpatialMapComponent::objectColours[i];
+        auto colour = getObjectColour (i);
 
         bool enabled = isObjectEnabled ? isObjectEnabled (i) : false;
         bool selected = (i == selectedObject);
@@ -180,24 +181,46 @@ void ObjectPanel::addExtraColumn (juce::Component* ownedColumn, int preferredWid
     resized();
 }
 
+int ObjectPanel::getNumTabRows (int width) const
+{
+    if (numObjects_ <= kMinTabsPerRow)
+        return 1;
+
+    const int fit = juce::jmax (kMinTabsPerRow, (width + kTabGap) / (kMinTabWidth + kTabGap));
+    return (numObjects_ + fit - 1) / fit;
+}
+
+int ObjectPanel::getTabAreaHeight (int width) const
+{
+    const int rows = getNumTabRows (width);
+    return rows * kTabHeight + (rows - 1) * kTabGap;
+}
+
 void ObjectPanel::resized()
 {
     // --- Tab row: fills the full width, N-1 gaps of 3px (mirrors the
-    //     original inline math exactly: OSD PluginEditor.cpp resized()) ---
+    //     original inline math exactly: OSD PluginEditor.cpp resized()).
+    //     When the tabs would be too narrow to read (32 objects), they wrap
+    //     into rows of equal columns (SpatialCore#31) ---
     auto area = getLocalBounds();
-    auto tabRow = area.removeFromTop (22);
+    auto tabRow = area.removeFromTop (getTabAreaHeight (area.getWidth()));
     if (numObjects_ > 0)
     {
-        int btnGap = 3;
-        int totalGaps = (numObjects_ - 1) * btnGap;
-        int btnBase = (tabRow.getWidth() - totalGaps) / numObjects_;
-        int btnRem  = (tabRow.getWidth() - totalGaps) % numObjects_;
+        int rows = getNumTabRows (tabRow.getWidth());
+        int columns = (numObjects_ + rows - 1) / rows;
+        int totalGaps = (columns - 1) * kTabGap;
+        int btnBase = (tabRow.getWidth() - totalGaps) / columns;
+        int btnRem  = (tabRow.getWidth() - totalGaps) % columns;
         int btnX = tabRow.getX();
         for (int i = 0; i < numObjects_; ++i)
         {
-            int w = btnBase + (i < btnRem ? 1 : 0);
-            objectButtons[(size_t) i].setBounds (btnX, tabRow.getY(), w, tabRow.getHeight());
-            btnX += w + btnGap;
+            int col = i % columns;
+            if (col == 0)
+                btnX = tabRow.getX();
+            int w = btnBase + (col < btnRem ? 1 : 0);
+            objectButtons[(size_t) i].setBounds (btnX, tabRow.getY() + (i / columns) * (kTabHeight + kTabGap),
+                                                 w, kTabHeight);
+            btnX += w + kTabGap;
         }
     }
 

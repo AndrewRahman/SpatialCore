@@ -92,6 +92,21 @@ public:
     static constexpr int kKnobDiameter = 46;
     static constexpr int kGroupGap = 10;
 
+    /** The tabs fill one row while each is at least kMinTabWidth wide, the width a two-digit
+        number needs. Below that they wrap into rows of equal columns, never fewer than
+        kMinTabsPerRow to a row, and the knob cluster moves down by the extra height
+        (SpatialCore#31). 12 objects stay on one row from 369 px up; 32 need 989 px for one row
+        and take two at the standard 820 px editor width. */
+    static constexpr int kTabHeight = 22;
+    static constexpr int kTabGap = 3;
+    static constexpr int kMinTabWidth = 28;
+    static constexpr int kMinTabsPerRow = 8;
+
+    /** Tab rows, and the height they take, for a panel `width` px wide. Add the height you gave
+        the cluster below the tabs (90 px holds it) to size the panel. */
+    int getNumTabRows (int width) const;
+    int getTabAreaHeight (int width) const;
+
 private:
     SMLLookAndFeel& lookAndFeel;
     int numObjects_ = 0;
