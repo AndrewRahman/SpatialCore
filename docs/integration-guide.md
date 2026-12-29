@@ -220,6 +220,30 @@ public:
 
 The individual headers (`<SpatialCore/UI/SpatialMapComponent.h>`, `<SpatialCore/UI/SMLLookAndFeel.h>` and the others) still work if you prefer to include only what you use.
 
+**Rotate the whole scene (`RotateAllControl`, SpatialCore#6).** The control is a knob; it holds no positions. It reports the way the map does, with a `Listener` and `onDragStarted` / `onDragEnded` around each change, and you apply the angle to your own azimuth parameters. Elevation and distance do not change. Rotate disabled objects too, and rotate the origin of an object that is on a trajectory:
+
+```cpp
+spatialcore::RotateAllControl rotateAll { smlLookAndFeel };
+spatialcore::SceneRotationGesture gesture;   // <SpatialCore/Core/SceneRotation.h>
+
+rotateAll.onDragStarted = [this] {
+    for (int i = 0; i < numObjects; ++i) {
+        azimuthParam(i)->beginChangeGesture();
+        gesture.capture(i, azimuthParam(i)->get());
+    }
+};
+void sceneRotationChanged(float rotationDeg) override {   // RotateAllControl::Listener
+    for (int i = 0; i < numObjects; ++i)
+        *azimuthParam(i) = gesture.getAzimuth(i, rotationDeg);
+}
+rotateAll.onDragEnded = [this] {
+    for (int i = 0; i < numObjects; ++i)
+        azimuthParam(i)->endChangeGesture();
+};
+```
+
+Always rotate from the captured azimuths, as above. Adding each small step to the current value lets a parameter with a coarse step round every time, and the objects drift apart. Call `setRotation(0)` after loading a preset, because the knob shows only what the user has turned.
+
 **Share one `SMLLookAndFeel` across editors.** An `SMLLookAndFeel` loads its seven typefaces when it is constructed, so a look-and-feel created per editor repeats that work for every open editor window (the per-instance duplication behind `Spatial-Media-Lab/OpenSpatialDelay#131`). Create one, for example as a member of the processor or in a shared pointer, and have each editor call `setLookAndFeel` with it; clear it in the editor's destructor with `setLookAndFeel (nullptr)` before the editor goes away. The spatial map already shares its own JetBrains Mono face set between all maps, so it needs nothing from you (proved by `[ui][multi]`).
 
 ## Step 6: Build and Test

@@ -94,6 +94,7 @@ add_executable(SpatialCoreUITests
     UI/FontProvenanceTests.cpp
     UI/MultiMapTests.cpp
     UI/ObjectPaletteTests.cpp
+    UI/RotateAllTests.cpp
     UI/PresetSaveOverlayTests.cpp
     UI/UmbrellaUITests.cpp
 )
