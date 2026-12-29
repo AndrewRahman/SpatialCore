@@ -580,6 +580,7 @@ void DemoComponent::renderAudio (float* const* out, int numChannels, int numSamp
                     phase -= kTwoPi;
             }
             tonePhase_[(size_t) i] = phase;
+            levels_.process (i, tone, n);   // the object's own level, before the doppler delay and distance
 
             // Doppler: position -> semitones -> resampled tone, before the engine sees it. An
             // object that was off starts from a clean line at its current position.
@@ -600,7 +601,6 @@ void DemoComponent::renderAudio (float* const* out, int numChannels, int numSamp
                                      1.0f, blockSeconds);
             dopplerVelocity_.smooth (i);
             dopplerResampler_.process (i, tone, tone, n, dopplerVelocity_.getSmoothedSemitones (i));
-            levels_.process (i, tone, n);   // the object's own level, before distance and in time with the sound
 
             // What a consumer supplies for the surround, HRTF and Ambisonics paths; the Simple
             // binaural path folds distance into its own gains.
