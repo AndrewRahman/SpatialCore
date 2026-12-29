@@ -54,6 +54,10 @@ SpatialCore takes audio objects with 3D positions (azimuth, elevation, distance)
 - Origin-point architecture: knobs = live origin, trajectories compute animated position
 - Forward/reverse direction per object
 
+### Doppler
+- **DopplerVelocity** — per-object pitch shift in semitones from the object's motion
+- **DopplerResampler** — applies it to the object's audio with a moving delay line, before `RenderEngine` (fixed latency of 40 ms plus 12 samples; see docs/integration-guide.md "Doppler")
+
 ### Shared UI Components
 - **SpatialMapComponent** — 2D top-down spatial map with object dragging, distance rings, elevation opacity encoding, trajectory glow trails
 - **SMLLookAndFeel** — Dark theme (#0A0A14), cyan/purple/amber color system, 48px arc knobs

@@ -21,6 +21,8 @@
 #include <SpatialCore/Engine/RenderEngine.h>
 #include <SpatialCore/OSC/ADMOSCReceiver.h>
 #include <SpatialCore/OSC/ADMOSCSender.h>
+#include <SpatialCore/Trajectory/DopplerResampler.h>
+#include <SpatialCore/Trajectory/DopplerVelocity.h>
 #include <SpatialCore/Trajectory/TrajectoryEngine.h>
 #include <SpatialCore/UI/SMLLookAndFeel.h>
 #include <SpatialCore/UI/SpatialMapComponent.h>
@@ -184,6 +186,13 @@ private:
     std::array<std::vector<float>, kNumObjects> tone_;
     std::array<std::vector<float>, kNumObjects> distGain_;
     std::array<double, kNumObjects> tonePhase_ {};
+
+    // Doppler (SpatialCore#17), audio thread only. The position it follows is a smoothed copy of
+    // the 60 Hz atomics, in degrees and distance, so that it moves on every block.
+    spatialcore::DopplerVelocity dopplerVelocity_;
+    spatialcore::DopplerResampler dopplerResampler_;
+    std::array<Origin, kNumObjects> dopplerPosition_ {};
+    std::array<bool, kNumObjects> dopplerLive_ {};
     std::vector<float> offlineLeft_, offlineRight_;
 
     // Self-test state.

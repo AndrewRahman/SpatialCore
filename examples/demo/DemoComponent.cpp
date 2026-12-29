@@ -391,6 +391,8 @@ void DemoComponent::prepareRender (double sampleRate, int maxBlock)
 
     engine_.prepare (sampleRate, maxBlock);
     engine_.setOutputFormat (OutputFormat::Binaural);
+    dopplerResampler_.prepare (sampleRate, maxBlock);
+    dopplerLive_.fill (false);
 
     tapFade_.assign ((size_t) maxBlock, 1.0f);
     for (int i = 0; i < kNumObjects; ++i)
@@ -425,7 +427,10 @@ void DemoComponent::renderAudio (float* const* out, int numChannels, int numSamp
         for (int i = 0; i < kNumObjects; ++i)
         {
             if (! enabled_[(size_t) i].load (std::memory_order_relaxed))
+            {
+                dopplerLive_[(size_t) i] = false;
                 continue;
+            }
 
             ObjectState state;
             state.azimuthDeg   = az_[(size_t) i].load (std::memory_order_relaxed);
@@ -445,6 +450,26 @@ void DemoComponent::renderAudio (float* const* out, int numChannels, int numSamp
                     phase -= kTwoPi;
             }
             tonePhase_[(size_t) i] = phase;
+
+            // Doppler: position -> semitones -> resampled tone, before the engine sees it. An
+            // object that was off starts from a clean line at its current position.
+            Origin& p = dopplerPosition_[(size_t) i];
+            if (! dopplerLive_[(size_t) i])
+            {
+                dopplerLive_[(size_t) i] = true;
+                p = { state.azimuthDeg, state.elevationDeg, state.distance };
+                dopplerVelocity_.reset (i, juce::degreesToRadians (p.az), juce::degreesToRadians (p.el), p.dist);
+                dopplerResampler_.reset (i);
+            }
+            const float blockSeconds = (float) (n / sampleRate_);
+            const float glide = 1.0f - std::exp (-blockSeconds / 0.05f);
+            p.az += glide * std::remainder (state.azimuthDeg - p.az, 360.0f);   // the short way round
+            p.el += glide * (state.elevationDeg - p.el);
+            p.dist += glide * (state.distance - p.dist);
+            dopplerVelocity_.update (i, juce::degreesToRadians (p.az), juce::degreesToRadians (p.el), p.dist,
+                                     1.0f, blockSeconds);
+            dopplerVelocity_.smooth (i);
+            dopplerResampler_.process (i, tone, tone, n, dopplerVelocity_.getSmoothedSemitones (i));
 
             // What a consumer supplies for the surround, HRTF and Ambisonics paths; the Simple
             // binaural path folds distance into its own gains.
@@ -484,7 +509,8 @@ float DemoComponent::measureLeftRight (int index)
     }
 
     float* ptrs[2] = { offlineLeft_.data(), offlineRight_.data() };
-    for (int b = 0; b < 4; ++b)
+    const int blocks = 4 + dopplerResampler_.getLatencySamples() / maxBlock_;   // past the doppler stage's latency
+    for (int b = 0; b < blocks; ++b)
         renderAudio (ptrs, 2, maxBlock_);
 
     double sumL = 0.0, sumR = 0.0;
