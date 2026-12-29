@@ -46,6 +46,20 @@ public:
 
     int getNumObjects() const { return numObjects_; }
 
+    /** Changes the object count at runtime, clamped to 0..MAX_SOURCES: shows
+        tabs below the count, hides the rest, keeps the selected index inside
+        the new range and re-lays the panel out. Mirrors
+        SpatialMapComponent::setNumObjects (SC-21, SpatialCore#31; for OpenSpatialPanner
+        Phase 5 D-14, objects follow the track width). */
+    void setNumObjects (int numObjects);
+
+    /** Removes the trajectory cluster (DIR/Doppler knob, TRAJECTORY box, SPEED
+        knob) from the panel and from its layout, so the three position columns
+        take the freed width (SC-21, SpatialCore#31; OpenSpatialPanner Phase 5 D-10).
+        Visible by default; the default layout is unchanged. */
+    void setTrajectoryControlsVisible (bool shouldBeVisible);
+    bool areTrajectoryControlsVisible() const { return trajectoryControlsVisible_; }
+
     /** Which tab is currently highlighted as selected. Does not itself fire
         any parameter change — purely a visual/layout concern. The consumer
         (OSD) still owns "what object is selected" as plugin state and calls
@@ -96,6 +110,7 @@ private:
     SMLLookAndFeel& lookAndFeel;
     int numObjects_ = 0;
     int selectedObject = 0;
+    bool trajectoryControlsVisible_ = true;
 
     std::array<juce::TextButton, MAX_SOURCES> objectButtons;
 

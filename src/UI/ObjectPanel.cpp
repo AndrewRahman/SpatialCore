@@ -23,13 +23,16 @@ ObjectPanel::ObjectPanel (SMLLookAndFeel& lf, int numObjects)
     setInterceptsMouseClicks (false, true);
 
     // --- Tab row ---
-    for (int i = 0; i < numObjects_; ++i)
+    // Every tab is built; only the first numObjects_ are visible, so
+    // setNumObjects() can grow the row later.
+    for (int i = 0; i < MAX_SOURCES; ++i)
     {
         auto& btn = objectButtons[(size_t) i];
         btn.setButtonText (juce::String (i + 1));
         btn.setClickingTogglesState (false);
         btn.setLookAndFeel (&lookAndFeel);
-        addAndMakeVisible (btn);
+        addChildComponent (btn);
+        btn.setVisible (i < numObjects_);
     }
 
     // --- Spatial cluster ---
@@ -109,6 +112,28 @@ void ObjectPanel::setSelectedObject (int index)
     selectedObject = juce::jlimit (0, juce::jmax (0, numObjects_ - 1), index);
     for (int i = 0; i < numObjects_; ++i)
         objectButtons[(size_t) i].setToggleState (i == selectedObject, juce::dontSendNotification);
+}
+
+void ObjectPanel::setNumObjects (int numObjects)
+{
+    numObjects_ = juce::jlimit (0, MAX_SOURCES, numObjects);
+    for (int i = 0; i < MAX_SOURCES; ++i)
+        objectButtons[(size_t) i].setVisible (i < numObjects_);
+    setSelectedObject (selectedObject);
+    resized();
+}
+
+void ObjectPanel::setTrajectoryControlsVisible (bool shouldBeVisible)
+{
+    trajectoryControlsVisible_ = shouldBeVisible;
+
+    dopplerSlider.setVisible (shouldBeVisible);
+    dopplerLabel.setVisible (shouldBeVisible);
+    trajectoryBox.setVisible (shouldBeVisible);
+    trajectoryLabel.setVisible (shouldBeVisible);
+    trajectorySpeedSlider.setVisible (shouldBeVisible);
+    trajectorySpeedLabel.setVisible (shouldBeVisible);
+    resized();
 }
 
 void ObjectPanel::updateButtonColours()
@@ -216,6 +241,41 @@ void ObjectPanel::resized()
 
     int onW = enabledToggle ? IndicatorToggle::getPreferredWidth (lookAndFeel.jetbrainsMedium, "ON") : 0;
 
+    auto placeKnob = [] (juce::Slider& slider, juce::Label& label, int x, int y, int colW)
+    {
+        label.setBounds (x, y, colW, 12);
+        slider.setBounds (x + (colW - kKnobDiameter) / 2, y + 12, kKnobDiameter, 58);
+    };
+
+    // Without the trajectory controls: ON, the three position columns sharing
+    // the width left over, then the extra columns.
+    if (! trajectoryControlsVisible_)
+    {
+        int extrasW = 0;
+        for (auto& col : extraColumns)
+            extrasW += col.preferredWidth + kGroupGap;
+
+        const int spare = ctrlAvailW - (onW + kGroupGap + extrasW);
+        const int colBase = spare / 3;
+        const int colRem  = spare % 3;
+
+        if (enabledToggle)
+            enabledToggle->setBounds (ctrlX, ctrlY, onW, IndicatorToggle::kHeight);
+        ctrlX += onW + kGroupGap;
+
+        { int w = colBase + (0 < colRem ? 1 : 0); placeKnob (azimuthSlider,   azimuthLabel,   ctrlX, ctrlY, w); ctrlX += w; }
+        { int w = colBase + (1 < colRem ? 1 : 0); placeKnob (elevationSlider, elevationLabel, ctrlX, ctrlY, w); ctrlX += w; }
+        { int w = colBase;                        placeKnob (distanceSlider,  distanceLabel,  ctrlX, ctrlY, w); ctrlX += w; }
+
+        for (auto& col : extraColumns)
+        {
+            ctrlX += kGroupGap;
+            col.component->setBounds (ctrlX, ctrlY, col.preferredWidth, 70);
+            ctrlX += col.preferredWidth;
+        }
+        return;
+    }
+
     auto trajFont = juce::Font (juce::FontOptions (lookAndFeel.jetbrainsMedium).withHeight (10.0f).withKerningFactor (0.12f));
     juce::GlyphArrangement trajGa;
     trajGa.addLineOfText (trajFont, "TRAJECTORY", 0.0f, 0.0f);
@@ -237,12 +297,6 @@ void ObjectPanel::resized()
     int knobBase = (ctrlAvailW - fixedW) / 4;
     int knobRem  = (ctrlAvailW - fixedW) % 4;
     auto knobColW = [knobBase, knobRem] (int col) -> int { return knobBase + (col < knobRem ? 1 : 0); };
-
-    auto placeKnob = [this] (juce::Slider& slider, juce::Label& label, int x, int y, int colW)
-    {
-        label.setBounds (x, y, colW, 12);
-        slider.setBounds (x + (colW - kKnobDiameter) / 2, y + 12, kKnobDiameter, 58);
-    };
 
     if (enabledToggle)
         enabledToggle->setBounds (ctrlX, ctrlY, onW, IndicatorToggle::kHeight);

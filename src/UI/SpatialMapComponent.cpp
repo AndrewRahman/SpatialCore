@@ -36,6 +36,28 @@ const juce::Colour SpatialMapComponent::objectColours[SpatialMapComponent::MAX_S
     juce::Colour (0xffA667E4),  // 10 violet     — hsl(270, 70%, 65%)
     juce::Colour (0xffE467E4),  // 11 magenta    — hsl(300, 70%, 65%)
     juce::Colour (0xffE963A6),  // 12 rose       — hsl(330, 75%, 65%)
+    // 13 to 32 (SC-21, SpatialCore#31): 13-24 are hues 1-12 at brightness x 0.70, 25-32 are
+    // hues 1-8 at saturation x 0.45. The literals are the contract.
+    juce::Colour (0xffA64242),  // 13 red, darker
+    juce::Colour (0xffA67442),  // 14 orange, darker
+    juce::Colour (0xff789425),  // 15 lime, darker
+    juce::Colour (0xff29904C),  // 16 green, darker
+    juce::Colour (0xff2A9B75),  // 17 teal, darker
+    juce::Colour (0xff399D9D),  // 18 cyan, darker
+    juce::Colour (0xff367DA1),  // 19 light blue, darker
+    juce::Colour (0xff4565A3),  // 20 blue, darker
+    juce::Colour (0xff4848A0),  // 21 indigo, darker
+    juce::Colour (0xff7448A0),  // 22 violet, darker
+    juce::Colour (0xffA048A0),  // 23 magenta, darker
+    juce::Colour (0xffA34574),  // 24 rose, darker
+    juce::Colour (0xffEDADAD),  // 25 red, paler
+    juce::Colour (0xffEDCDAD),  // 26 orange, paler
+    juce::Colour (0xffC2D48C),  // 27 lime, paler
+    juce::Colour (0xff8CCEA2),  // 28 green, paler
+    juce::Colour (0xff95DDC5),  // 29 teal, paler
+    juce::Colour (0xffA0E0E0),  // 30 cyan, paler
+    juce::Colour (0xffA1CFE6),  // 31 light blue, paler
+    juce::Colour (0xffADC1E9),  // 32 blue, paler
 };
 
 SpatialMapComponent::MonoFaces::MonoFaces()
